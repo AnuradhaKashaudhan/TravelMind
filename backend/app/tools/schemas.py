@@ -71,7 +71,7 @@ class VerifyPlaceOutput(ToolModel):
 
     place_id: str
     exists: bool
-    operational: bool
+    operational: bool | None
 
 
 class GeocodeInput(ToolModel):

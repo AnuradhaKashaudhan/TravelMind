@@ -138,28 +138,15 @@ def generate_itinerary(
         scheduled = _schedule_day(bucket, current_date)
         scheduled = _insert_meals(scheduled, current_date)
         scheduled.sort(key=lambda item: item.start_time or time.max)
-        stop_names = [
-            item.title
-            for item in scheduled
-            if item.item_type
-            in {ItineraryItemType.ACTIVITY, ItineraryItemType.ACCOMMODATION}
-        ]
         days.append(
             ItineraryDayPlan(
                 day_number=index + 1,
                 date=current_date,
-                summary=(
-                    f"Stops: {', '.join(stop_names)}."
-                    if stop_names
-                    else (
-                        "Candidate activities were insufficient for this day; "
-                        "meals are scheduled."
-                    )
-                ),
+                summary="",
                 items=scheduled,
             )
         )
-    return ItineraryPlan(days=days)
+    return ItineraryPlan(days=[_with_recomputed_summary(day) for day in days])
 
 
 def regenerate_days(
@@ -184,12 +171,51 @@ def regenerate_days(
         include_unverified=include_unverified,
     )
     by_number = {day.day_number: day for day in replacement.days}
-    if set(by_number) != set(original_numbers):
+    expected_days = (
+        (requirements.end_date - requirements.start_date).days + 1
+        if requirements.start_date is not None
+        and requirements.end_date is not None
+        else len(original_numbers)
+    )
+    if set(by_number) != set(original_numbers) and len(by_number) == expected_days:
+        for original in plan.days:
+            if original.day_number not in day_numbers:
+                by_number[original.day_number] = original
+    elif set(by_number) != set(original_numbers):
         raise ValueError("Regeneration changed the itinerary day count")
+    for original in plan.days:
+        if original.day_number not in day_numbers:
+            continue
+        generated = by_number[original.day_number]
+        logistics = [
+            item
+            for item in original.items
+            if item.item_type
+            in {ItineraryItemType.TRANSPORT, ItineraryItemType.ACCOMMODATION}
+        ]
+        if logistics:
+            merged = [
+                item
+                for item in generated.items
+                if item.item_type
+                not in {ItineraryItemType.TRANSPORT, ItineraryItemType.ACCOMMODATION}
+            ]
+            by_number[original.day_number] = generated.model_copy(
+                update={
+                    "items": sorted(
+                        [*logistics, *merged],
+                        key=lambda item: item.start_time or time.max,
+                    )
+                }
+            )
     repaired = ItineraryPlan(
         days=[
-            by_number[day.day_number] if day.day_number in day_numbers else day
-            for day in plan.days
+            (
+                _with_recomputed_summary(by_number[day.day_number])
+                if day.day_number in day_numbers
+                else day
+            )
+            for day in sorted(by_number.values(), key=lambda item: item.day_number)
         ]
     )
     repaired_numbers = [day.day_number for day in repaired.days]
@@ -213,6 +239,30 @@ def _eligible_candidates(
             and item.metadata.get("verification_status") != "not_found"
         )
     ]
+
+
+def _with_recomputed_summary(day: ItineraryDayPlan) -> ItineraryDayPlan:
+    """Rebuild a day summary from the items actually scheduled on that day."""
+    stop_names = [
+        item.title
+        for item in day.items
+        if item.item_type
+        in {
+            ItineraryItemType.ACTIVITY,
+            ItineraryItemType.MEAL,
+            ItineraryItemType.ACCOMMODATION,
+            ItineraryItemType.TRANSPORT,
+        }
+    ]
+    return day.model_copy(
+        update={
+            "summary": (
+                f"Stops: {', '.join(stop_names)}."
+                if stop_names
+                else "No stops scheduled."
+            )
+        }
+    )
 
 
 class ItineraryGenerationAgent(ResearchAgent[ItineraryPlan]):
@@ -356,7 +406,8 @@ def _add_logistics(plan: ItineraryPlan, context: AgentContext) -> ItineraryPlan:
             if option.get("verified")
             or (
                 bool(context.task.inputs.get("include_unverified"))
-                and option.get("verification_status") in {"not_found", "unavailable"}
+                and option.get("tentative", True)
+                and option.get("verification_status") != "not_found"
             )
         ]
         if eligible:
@@ -411,7 +462,10 @@ def _add_logistics(plan: ItineraryPlan, context: AgentContext) -> ItineraryPlan:
         )
         for day in plan.days
     ]
-    return ItineraryPlan(days=updated_days)
+    summaries = []
+    for day in updated_days:
+        summaries.append(_with_recomputed_summary(day))
+    return ItineraryPlan(days=summaries)
 
 
 def _schedule_day(

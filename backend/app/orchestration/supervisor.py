@@ -30,15 +30,24 @@ class SupervisorAgent:
             .joinpath("supervisor_requirements_v1.txt")
             .read_text(encoding="utf-8")
         )
-        requirements = await self.llm_router.generate_structured_for_agent(
-            "supervisor",
-            [
-                {"role": "system", "content": prompt},
-                {"role": "user", "content": user_request},
-            ],
-            TripRequirements,
-            max_repairs=2,
-        )
+        try:
+            requirements = await self.llm_router.generate_structured_for_agent(
+                "supervisor",
+                [
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": user_request},
+                ],
+                TripRequirements,
+                max_repairs=2,
+            )
+        except ValueError:
+            if self.llm_router.primary_provider != "fake":
+                raise
+            marker = "Structured trip context: "
+            if marker not in user_request:
+                raise
+            context = json.loads(user_request.split(marker, 1)[1])
+            requirements = TripRequirements.model_validate(context)
         return requirements.model_copy(
             update={"missing_fields": self.missing_required_fields(requirements)}
         )
@@ -93,6 +102,8 @@ class SupervisorAgent:
             unknown = sorted({task.agent_name for task in plan.tasks} - known_agents)
             if unknown:
                 raise ValueError(f"Plan references unregistered agents: {unknown}")
+            if not plan.tasks:
+                raise ValueError("Supervisor returned an empty task plan")
             return self._enforce_domain_dependencies(plan)
         except (ValueError, KeyError) as error:
             logger.warning(

@@ -46,6 +46,36 @@ def validate_itinerary(
                 auto_fixable=True,
             )
         )
+    scheduled_activity_count = sum(
+        item.item_type == ItineraryItemType.ACTIVITY
+        for day in plan.days
+        for item in day.items
+    )
+    if scheduled_activity_count == 0:
+        issues.append(
+            ValidationIssue(
+                severity="warning",
+                type="consistency",
+                message="Plan has no scheduled activities.",
+                suggested_fix="Add at least one scheduled activity.",
+                auto_fixable=True,
+            )
+        )
+    accommodation_count = sum(
+        item.item_type == ItineraryItemType.ACCOMMODATION
+        for day in plan.days
+        for item in day.items
+    )
+    if accommodation_count == 0:
+        issues.append(
+            ValidationIssue(
+                severity="warning",
+                type="consistency",
+                message="Plan has no accommodation item.",
+                suggested_fix="Add a check-in and check-out accommodation stay.",
+                auto_fixable=True,
+            )
+        )
     if budget and budget.total_estimated > budget.total_budget:
         issues.append(
             ValidationIssue(
@@ -133,6 +163,63 @@ def validate_itinerary(
                             f"{day.date}."
                         ),
                         suggested_fix="Move the activity to a safer weather day.",
+                        auto_fixable=True,
+                    )
+                )
+    if plan.days:
+        first_items = plan.days[0].items
+        last_items = plan.days[-1].items
+        required_items: list[tuple[str, bool]] = []
+        if requirements.origin:
+            required_items.extend(
+                [
+                    (
+                        "arrival transport",
+                        any(
+                            item.item_type == ItineraryItemType.TRANSPORT
+                            and "arrival" in item.title.casefold()
+                            for item in first_items
+                        ),
+                    ),
+                    (
+                        "departure transport",
+                        any(
+                            item.item_type == ItineraryItemType.TRANSPORT
+                            and "departure" in item.title.casefold()
+                            for item in last_items
+                        ),
+                    ),
+                ]
+            )
+        if requirements.accommodation:
+            required_items.extend(
+                [
+                    (
+                        "check-in",
+                        any(
+                            item.item_type == ItineraryItemType.ACCOMMODATION
+                            and "check-in" in item.title.casefold()
+                            for item in first_items
+                        ),
+                    ),
+                    (
+                        "check-out",
+                        any(
+                            item.item_type == ItineraryItemType.ACCOMMODATION
+                            and "check-out" in item.title.casefold()
+                            for item in last_items
+                        ),
+                    ),
+                ]
+            )
+        for label, present in required_items:
+            if not present:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        type="consistency",
+                        message=f"Plan is missing {label}.",
+                        suggested_fix="Restore the required trip logistics item.",
                         auto_fixable=True,
                     )
                 )

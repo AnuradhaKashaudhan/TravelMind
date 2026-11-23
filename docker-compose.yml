@@ -52,6 +52,17 @@ services:
       FARE_CONFIG_PATH: ${FARE_CONFIG_PATH:-app/tools/fare_estimates.json}
       OPENWEATHER_BASE_URL: ${OPENWEATHER_BASE_URL:-https://api.openweathermap.org/data/2.5}
       JWT_SECRET: ${JWT_SECRET:-development-only-change-me}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-30}
+      AUTH_LOGIN_LIMIT: ${AUTH_LOGIN_LIMIT:-5}
+      AUTH_LOGIN_WINDOW_S: ${AUTH_LOGIN_WINDOW_S:-300}
+      PLANNING_RATE_LIMIT: ${PLANNING_RATE_LIMIT:-3}
+      PLANNING_RATE_WINDOW_S: ${PLANNING_RATE_WINDOW_S:-60}
+      PLANNING_DAILY_QUOTA: ${PLANNING_DAILY_QUOTA:-20}
+      REQUEST_BODY_MAX_BYTES: ${REQUEST_BODY_MAX_BYTES:-1000000}
+      MAX_WEBSOCKET_CONNECTIONS_PER_USER: ${MAX_WEBSOCKET_CONNECTIONS_PER_USER:-5}
+      WEBSOCKET_QUEUE_SIZE: ${WEBSOCKET_QUEUE_SIZE:-100}
+      DOCS_ENABLED: ${DOCS_ENABLED:-true}
       ENVIRONMENT: ${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     depends_on:
@@ -70,6 +81,7 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s

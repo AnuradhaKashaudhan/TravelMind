@@ -61,7 +61,13 @@ async def travelmind_error_handler(
     )
     return JSONResponse(
         status_code=exc.status_code,
-        content={"error": exc.error_code, "detail": exc.message},
+        content={
+            "error": {
+                "code": exc.error_code,
+                "message": exc.message,
+                "request_id": getattr(request.state, "request_id", None),
+            }
+        },
     )
 
 

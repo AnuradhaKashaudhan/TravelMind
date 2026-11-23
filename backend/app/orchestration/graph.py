@@ -113,11 +113,25 @@ def build_planning_graph(
             task_state.get("status") in {AgentRunStatus.FAILED, AgentRunStatus.SKIPPED}
             for task_state in state.get("task_states", {}).values()
         )
+        plan = state.get("plan")
+        executed_successfully = sum(
+            task_state.get("status") == AgentRunStatus.SUCCEEDED
+            for task_state in state.get("task_states", {}).values()
+        )
+        if plan is None or not plan.tasks or executed_successfully == 0:
+            failed = True
         event = WorkflowEvent(
             event_type=EventType.RUN_FAILED if failed else EventType.RUN_COMPLETED,
             trip_id=state["trip_id"],
             run_id=state["run_id"],
-            payload={"failed": failed},
+            payload={
+                "failed": failed,
+                "error": (
+                    "Planning run executed zero tasks"
+                    if failed and executed_successfully == 0
+                    else None
+                ),
+            },
         )
         await executor.event_bus.publish(event)
         return {
@@ -199,12 +213,30 @@ def build_planning_graph(
             nonlocal repaired, repaired_budget
             issue_types = {getattr(issue, "type", None) for issue in issues}
             target_days = days or {day.day_number for day in repaired.days}
-            if any(
-                getattr(issue, "type", None) == "consistency"
-                and "duplicated" in getattr(issue, "message", "").lower()
+            consistency_messages = [
+                getattr(issue, "message", "").lower()
                 for issue in issues
-            ):
+                if getattr(issue, "type", None) == "consistency"
+            ]
+            if any("duplicated" in message for message in consistency_messages):
                 repaired = remove_duplicate_places(repaired, target_days)
+            if any(
+                "missing arrival" in message
+                or "missing departure" in message
+                or "missing check-in" in message
+                or "missing check-out" in message
+                or "missing itinerary days" in message
+                or "expected " in message
+                for message in consistency_messages
+            ):
+                repaired = regenerate_days(
+                    repaired,
+                    target_days,
+                    requirements,
+                    candidates,
+                    weather,
+                    include_unverified=True,
+                )
             if "schedule" in issue_types or "timing" in issue_types:
                 repaired = regenerate_days(
                     repaired,

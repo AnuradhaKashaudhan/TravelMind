@@ -84,8 +84,12 @@ class GroundingService:
                 )
             places = getattr(search, "places", [])
             place = next(
-                (candidate for candidate in places if candidate.name.casefold() == key),
-                places[0] if places else None,
+                (
+                    candidate
+                    for candidate in places
+                    if candidate.name.casefold() == key.casefold()
+                ),
+                None,
             )
             if place is None:
                 return None
@@ -93,7 +97,7 @@ class GroundingService:
                 verified = await context.tool_registry.get("verify_place").run(
                     {"place_id": place.place_id}
                 )
-            if not verified.exists or not verified.operational:
+            if not verified.exists or verified.operational is False:
                 return None
             async with semaphore:
                 details = await context.tool_registry.get("place_details").run(

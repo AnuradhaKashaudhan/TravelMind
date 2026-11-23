@@ -258,11 +258,17 @@ class VerifyPlaceTool(Tool[PlaceDetailsInput, VerifyPlaceOutput]):
         )
         if response.status_code == 404:
             return VerifyPlaceOutput(
-                place_id=payload.place_id, exists=False, operational=False
+                place_id=payload.place_id, exists=False, operational=None
             )
         response.raise_for_status()
         place = _GooglePlace.model_validate(response.json())
-        operational = place.business_status == "OPERATIONAL"
+        operational = (
+            True
+            if place.business_status == "OPERATIONAL"
+            else False
+            if place.business_status is not None
+            else None
+        )
         return VerifyPlaceOutput(
             place_id=place.id,
             exists=True,

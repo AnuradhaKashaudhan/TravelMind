@@ -77,6 +77,17 @@ class Settings(BaseSettings):
     budget_allocation_config_path: str = "app/tools/budget_allocations.json"
     openweather_base_url: str = "https://api.openweathermap.org/data/2.5"
     jwt_secret: SecretStr = SecretStr("development-only-change-me")
+    access_token_expire_minutes: int = Field(default=15, ge=1)
+    refresh_token_expire_days: int = Field(default=30, ge=1)
+    auth_login_limit: int = Field(default=5, ge=1)
+    auth_login_window_s: int = Field(default=300, ge=1)
+    planning_rate_limit: int = Field(default=3, ge=1)
+    planning_rate_window_s: int = Field(default=60, ge=1)
+    planning_daily_quota: int = Field(default=20, ge=1)
+    request_body_max_bytes: int = Field(default=1_000_000, ge=1024)
+    max_websocket_connections_per_user: int = Field(default=5, ge=1)
+    websocket_queue_size: int = Field(default=100, ge=1)
+    docs_enabled: bool = True
     environment: str = "development"
     log_level: str = "INFO"
     cors_origins: str = "http://localhost:3000"

@@ -13,6 +13,7 @@ from app.models.enums import (
     TripStatus,
     UserRole,
 )
+from app.models.events import RunEvent
 from app.models.execution import AgentRun, TaskNode
 from app.models.memory import TripMemory
 from app.models.safety import ApprovalRequest
@@ -50,6 +51,7 @@ __all__ = [
     "TripMemory",
     "TripStatus",
     "TripVersion",
+    "RunEvent",
     "User",
     "UserPreference",
     "UserRole",

@@ -115,3 +115,19 @@ provides local infrastructure.
   finish with `completed_with_issues`; never restart the complete workflow.
 - Final planning results are persisted as a new system-created `TripVersion`
   with itinerary rows, budget rows, and the validation report snapshot.
+
+## Phase 7 API conventions
+
+- Keep FastAPI routers thin; authenticate with short-lived JWT access tokens and
+  rotate refresh tokens, hashing passwords with Argon2id and never logging
+  credentials or hashes.
+- Every trip, run, version, and approval query must enforce owner/editor/viewer
+  authorization and return 404 for inaccessible resources. Viewers are
+  read-only, and booking/payment actions require explicit approval.
+- Planning starts in an app-lifespan-owned background task registry. Redis
+  rate limits fail open with a structured warning when unavailable.
+- Persist typed, per-run sequenced workflow events and replay them before
+  streaming new events over authenticated WebSockets. Do not log access tokens.
+- Use typed Pydantic request/response models, consistent
+  `{error: {code, message, request_id}}` errors, request IDs, security headers,
+  configurable CORS, body limits, and production documentation controls.

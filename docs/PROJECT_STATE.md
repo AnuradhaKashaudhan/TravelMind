@@ -8,10 +8,11 @@ status.
 ## Current phase status
 
 - Phases 1–5 are complete and committed.
-- Phase 6 is in progress: deterministic Decimal budget optimization,
+- Phase 6 is complete: deterministic Decimal budget optimization,
   itinerary generation, validation, bounded repair, final TripVersion
   persistence, evaluation metrics, and the full-plan fake demo are implemented.
-- Phase 7 API routes/WebSockets and Phase 8 memory/replanning remain out of scope.
+- Phase 7 API routes/WebSockets are implemented and validation is in progress.
+- Phase 8 memory/replanning remains out of scope.
 
 ## 1. Project tree
 

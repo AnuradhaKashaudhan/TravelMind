@@ -1,8 +1,8 @@
 # TravelMind
 
 TravelMind is an autonomous multi-agent AI travel-planning platform. This
-repository is being built in ten phases; Phases 1-5 are complete, and
-Phase 6 planning workflows are in progress.
+repository is being built in ten phases. Phase 7 implementation is in validation
+and remains unchecked until its DONE MEANS criteria pass.
 
 ## Architecture
 
@@ -124,6 +124,15 @@ clustering/scheduling, and deterministic validation. LLM calls are limited to
 optional wording; a validation repair loop is bounded to two iterations and
 only regenerates affected planning work.
 
+## Phase 7 API
+
+Phase 7 provides authenticated REST endpoints under `/api/v1`, rotating JWT
+access/refresh tokens, owner/editor/viewer authorization, background planning
+runs, explicit approval gates, expiring share links, Redis-backed rate limits,
+and replayable sequenced WebSocket events at
+`/api/v1/ws/trips/{trip_id}/runs/{run_id}`. Set `USE_FAKE_PROVIDERS=true` for a
+no-network local API demo.
+
 Run unit tests, lint, and type checking from `backend`:
 
 ```powershell
@@ -145,8 +154,8 @@ no-network behavior, set `USE_FAKE_PROVIDERS=true`.
 - [x] Phase 3 — LLM abstraction, external tools, caching
 - [x] Phase 4 — Agent orchestration
 - [x] Phase 5 — Agents
-- [ ] Phase 6 — Planning workflows (in progress)
+- [x] Phase 6 — Planning workflows
 - [ ] Phase 7 — API capabilities
-- [ ] Phase 8 — Reliability and observability
+- [ ] Phase 8 — Memory (pgvector), partial replanning, itinerary versioning
 - [ ] Phase 9 — Frontend
-- [ ] Phase 10 — Deployment and production readiness
+- [ ] Phase 10 — Testing, evaluation, security hardening, deployment, docs

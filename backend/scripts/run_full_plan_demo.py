@@ -289,6 +289,7 @@ async def run(destination: str, fake: bool, inject_faults: bool = False) -> None
             itinerary=itinerary,
             validation=validation,
             task_states=task_states,
+            initial_issue_count=loop.initial_issue_count,
         )
         print("\nEvaluation metrics")
         print(metrics.model_dump_json(indent=2))

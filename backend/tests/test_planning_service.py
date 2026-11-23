@@ -283,6 +283,69 @@ async def test_planning_service_persists_runs_and_resumes_without_rerunning(
 
 
 @pytest.mark.asyncio
+async def test_zero_task_plan_fails_with_clear_error(db_session: AsyncSession) -> None:
+    """A supervisor plan with no executable tasks can never report success."""
+    del db_session
+    database_url = os.getenv(
+        "TEST_DATABASE_URL",
+        "postgresql+asyncpg://travelmind:travelmind@localhost:5433/travelmind_test",
+    )
+    engine = create_async_engine(database_url, pool_pre_ping=True)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with session_factory() as session:
+        async with session.begin():
+            user = User(
+                email=f"zero-task-{uuid4()}@example.com",
+                hashed_password="test-hash",
+                full_name="Zero Task",
+            )
+            session.add(user)
+            await session.flush()
+            trip = Trip(user_id=user.id, title="Empty plan", destination="Nowhere")
+            session.add(trip)
+            await session.flush()
+            trip_id = trip.id
+
+    settings = Settings(use_fake_providers=True, agent_task_retries=0)
+    requirements = {
+        "destination": "Nowhere",
+        "start_date": "2027-01-01",
+        "end_date": "2027-01-03",
+        "traveler_count": 1,
+        "budget": "100",
+        "currency": "USD",
+    }
+    router = LLMRouter(
+        {
+            "fake": FakeLLMClient(
+                [json.dumps(requirements), json.dumps({"tasks": []})]
+            )
+        },
+        primary_provider="fake",
+        settings=settings,
+    )
+    bus = InMemoryEventBus()
+    service = PlanningService(
+        session_factory,
+        router,
+        ToolRegistry(),
+        AgentRegistry(),
+        InMemorySaver(),
+        settings=settings,
+        event_bus=bus,
+    )
+    try:
+        run_info = await service.start_planning(trip_id, "Plan an empty trip.")
+        assert run_info.status == AgentRunStatus.FAILED
+        assert "zero tasks" in " ".join(run_info.errors).lower()
+        assert any(
+            event.event_type == EventType.RUN_FAILED for event in bus.events
+        )
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_phase6_nine_agent_graph_persists_runs_nodes_duration_and_usage(
     db_session: AsyncSession,
 ) -> None:
@@ -368,6 +431,20 @@ async def test_phase6_nine_agent_graph_persists_runs_nodes_duration_and_usage(
         assert all(node.status == AgentRunStatus.SUCCEEDED for node in nodes)
         assert all(child.duration_ms is not None for child in children)
         assert all(child.token_usage for child in children)
+        task_started = [
+            event.sequence
+            for event in event_bus.events
+            if event.event_type == EventType.TASK_STARTED
+        ]
+        task_succeeded = [
+            event.sequence
+            for event in event_bus.events
+            if event.event_type == EventType.TASK_SUCCEEDED
+        ]
+        assert len(task_started) == len(phase6_names)
+        assert len(task_succeeded) == len(phase6_names)
+        assert task_started == sorted(task_started)
+        assert task_succeeded == sorted(task_succeeded)
         node_by_name = {node.agent_name: node for node in nodes}
         assert all(
             node_by_name[name].status == AgentRunStatus.SUCCEEDED

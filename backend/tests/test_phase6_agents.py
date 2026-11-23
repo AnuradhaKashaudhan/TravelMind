@@ -18,6 +18,7 @@ from app.agents.itinerary import (
 )
 from app.agents.validation import validate_itinerary
 from app.core.config import Settings
+from app.evaluation.metrics import compute_metrics
 from app.llm.fake import FakeLLMClient
 from app.llm.router import LLMRouter
 from app.models.enums import BudgetCategoryType, ItineraryItemType
@@ -787,3 +788,89 @@ async def test_grounding_runs_places_pipeline_concurrently_and_deterministically
     ]
     assert grounded[0]["verified"] is True
     assert grounded[2]["verification_status"] == "not_found"
+
+
+def test_validation_detects_missing_trip_logistics() -> None:
+    """Arrival, departure, check-in, and check-out are required when configured."""
+    plan = _clean_plan()
+    report = validate_itinerary(
+        plan,
+        requirements(origin="Delhi", accommodation=["hotel"]),
+    )
+    messages = {issue.message for issue in report.issues}
+    assert "Plan is missing arrival transport." in messages
+    assert "Plan is missing departure transport." in messages
+    assert "Plan is missing check-in." in messages
+    assert "Plan is missing check-out." in messages
+
+
+def test_validation_warns_for_missing_activities_and_accommodation() -> None:
+    """An empty activity and accommodation plan produces consistency warnings."""
+    plan = ItineraryPlan(
+        days=[
+            ItineraryDayPlan(
+                day_number=1,
+                date=date(2027, 1, 1),
+                summary="",
+                items=[],
+            )
+        ]
+    )
+    report = validate_itinerary(
+        plan,
+        requirements(),
+    )
+    consistency = [
+        issue
+        for issue in report.issues
+        if issue.type == "consistency"
+    ]
+    assert any(
+        issue.severity == "warning"
+        and "no scheduled activities" in issue.message
+        for issue in consistency
+    )
+    assert any(
+        issue.severity == "warning"
+        and "no accommodation item" in issue.message
+        for issue in consistency
+    )
+
+
+def test_day_summaries_contain_only_scheduled_items() -> None:
+    """Generated summaries do not mention candidate stops that were not scheduled."""
+    candidates = _activity_candidates(1)
+    plan = generate_itinerary(requirements(), candidates)
+    for day in plan.days:
+        for title in ("Stop 1", "Stop 2", "Stop 3"):
+            assert title not in day.summary
+
+
+def test_repair_metrics_use_real_initial_issue_count() -> None:
+    """Caught and fixed counts come from the repair loop's issue snapshots."""
+    report = ValidationReport(
+        passed=False,
+        issues=[
+            {
+                "severity": "error",
+                "type": "consistency",
+                "message": "Missing arrival transport.",
+                "auto_fixable": True,
+            },
+            {
+                "severity": "warning",
+                "type": "schedule",
+                "message": "Missing lunch.",
+                "auto_fixable": True,
+            },
+        ],
+    )
+    final_report = ValidationReport(passed=True, issues=[])
+    metrics = compute_metrics(
+        budget=None,
+        itinerary=None,
+        validation=final_report,
+        initial_issue_count=len(report.issues),
+    )
+    assert metrics.constraint_violations_caught == 2
+    assert metrics.constraint_violations_fixed == 2

@@ -189,6 +189,10 @@ class Tool(ABC, Generic[InputT, OutputT]):
                 http_status=http_status,
             )
             if http_status < 500 and http_status != 429:
+                if http_status in {401, 403}:
+                    raise ToolError(
+                        f"{self.name} API not enabled or key restricted"
+                    ) from error
                 raise ToolError(
                     f"{self.name} provider rejected the request (HTTP {http_status})"
                 ) from error

@@ -1,11 +1,13 @@
 """FastAPI application factory and foundational endpoints."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
 import structlog
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from redis.asyncio import Redis
@@ -15,13 +17,18 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.base import RequestResponseEndpoint
 
 from app.agents.registry import build_default_agent_registry
+from app.api.routes.ws import router as websocket_router
+from app.api.routes_api import router as api_router
+from app.api.routes_auth import router as auth_router
 from app.core.cache import RedisCache, close_cache
 from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import bind_contextvars, clear_contextvars, configure_logging
+from app.core.security import ensure_jwt_secret
 from app.db.session import SessionFactory, engine
 from app.llm.factory import build_llm_router
 from app.orchestration.checkpoint import postgres_checkpointer
+from app.orchestration.events import PersistentEventBus
 from app.services.planning_service import PlanningService
 from app.tools.registry import build_default_tool_registry
 
@@ -45,6 +52,7 @@ async def check_redis(request: Request) -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Create shared orchestration resources and release them on shutdown."""
     settings = get_settings()
+    ensure_jwt_secret(settings)
     redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
     cache = RedisCache(redis_client)
     llm_router = None
@@ -62,6 +70,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.agent_registry = build_default_agent_registry(
             settings, llm_router, tool_registry
         )
+        if settings.use_fake_providers:
+            required_agents = {
+                "destination",
+                "transport",
+                "accommodation",
+                "weather",
+                "activity",
+                "local_intelligence",
+                "budget",
+                "itinerary",
+                "validation",
+            }
+            missing_agents = sorted(
+                required_agents - set(app.state.agent_registry.names())
+            )
+            if missing_agents:
+                raise RuntimeError(
+                    "Fake-provider planning registry is missing: "
+                    + ", ".join(missing_agents)
+                )
+        app.state.event_bus = PersistentEventBus(SessionFactory)
+        app.state.background_tasks = {}
+        app.state.websocket_connections = {}
         async with postgres_checkpointer(settings.db_url) as checkpointer:
             app.state.checkpointer = checkpointer
             app.state.planning_service = PlanningService(
@@ -70,11 +101,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 tool_registry,
                 app.state.agent_registry,
                 checkpointer,
+                event_bus=app.state.event_bus,
                 settings=settings,
             )
+            resumable = (
+                await app.state.planning_service.mark_interrupted_runs_resumable()
+            )
+            if resumable:
+                logger.warning(
+                    "interrupted_planning_runs_marked_resumable",
+                    run_count=resumable,
+                )
             logger.info("infrastructure_connected")
             yield
     finally:
+        tasks = getattr(app.state, "background_tasks", {})
+        for task in list(tasks.values()):
+            task.cancel()
+        await asyncio.gather(*tasks.values(), return_exceptions=True)
         try:
             if tool_registry is not None:
                 await tool_registry.aclose()
@@ -98,7 +142,12 @@ def create_app() -> FastAPI:
         title="TravelMind API",
         version=VERSION,
         lifespan=lifespan,
+        docs_url="/docs" if settings.docs_enabled else None,
+        redoc_url="/redoc" if settings.docs_enabled else None,
     )
+    application.include_router(auth_router, prefix="/api/v1")
+    application.include_router(api_router)
+    application.include_router(websocket_router)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
@@ -117,10 +166,27 @@ def create_app() -> FastAPI:
         request_id = request.headers.get("x-request-id") or str(uuid4())
         trace_id = request.headers.get("x-trace-id") or request_id
         bind_contextvars(request_id=request_id, trace_id=trace_id)
+        request.state.request_id = request_id
         try:
+            if request.headers.get("content-length") is not None and int(
+                request.headers["content-length"]
+            ) > settings.request_body_max_bytes:
+                return JSONResponse(
+                    status_code=413,
+                    content={
+                        "error": {
+                            "code": "request_too_large",
+                            "message": "Request body is too large",
+                            "request_id": request_id,
+                        }
+                    },
+                )
             response = await call_next(request)
             response.headers["X-Request-ID"] = request_id
             response.headers["X-Trace-ID"] = trace_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "no-referrer"
             return response
         finally:
             clear_contextvars()
@@ -157,6 +223,40 @@ def create_app() -> FastAPI:
             "version": VERSION,
             "environment": settings.environment,
         }
+
+    @application.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
+        """Return the consistent public error envelope."""
+        message = exc.detail if isinstance(exc.detail, str) else "Request failed"
+        response = JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "code": "http_error",
+                    "message": message,
+                    "request_id": getattr(request.state, "request_id", None),
+                }
+            },
+            headers=exc.headers,
+        )
+        return response
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_error(
+        request: Request,
+        exc: RequestValidationError,
+    ) -> JSONResponse:
+        """Return validation failures without exposing internals."""
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "validation_error",
+                    "message": "Request validation failed",
+                    "request_id": getattr(request.state, "request_id", None),
+                }
+            },
+        )
 
     return application
 

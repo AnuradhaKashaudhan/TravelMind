@@ -478,6 +478,56 @@ async def test_approval_gate_blocks_booking_agent_until_approved() -> None:
 
 
 @pytest.mark.asyncio
+async def test_rejected_booking_approval_stays_blocked() -> None:
+    """A rejected booking approval remains blocked and invokes no agent."""
+    agent = StubAgent("booking")
+    agents = AgentRegistry()
+    agents.register(agent)
+    router, _ = _router()
+    bus = InMemoryEventBus()
+    gate = ApprovalGate(bus)
+    executor = WorkflowExecutor(
+        agents,
+        router,
+        ToolRegistry(),
+        bus,
+        approval_gate=gate,
+        settings=Settings(
+            use_fake_providers=True,
+            agent_task_timeout_s=1,
+            agent_task_retries=0,
+        ),
+    )
+    plan = _plan(
+        TaskSpec(
+            task_key="booking",
+            agent_name="booking",
+            approval_action=ApprovalActionType.BOOKING,
+        )
+    )
+    execution = asyncio.create_task(executor.execute(_state(plan)))
+    approval = None
+    for _ in range(100):
+        approval = next(
+            (
+                event
+                for event in bus.events
+                if event.event_type == EventType.APPROVAL_NEEDED
+            ),
+            None,
+        )
+        if approval is not None:
+            break
+        await asyncio.sleep(0.001)
+    assert approval is not None
+    assert agent.calls == 0
+    gate.resolve(UUID(str(approval.payload["approval_id"])), False)
+    result = await execution
+    assert result["task_states"]["booking"]["status"] == AgentRunStatus.FAILED
+    assert agent.calls == 0
+
+
+@pytest.mark.asyncio
 async def test_booking_tagged_tool_waits_for_explicit_approval() -> None:
     """A tool-level booking tag creates an approval request before its call."""
     tool = _BookingTool()

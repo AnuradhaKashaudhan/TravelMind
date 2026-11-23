@@ -101,11 +101,31 @@ class PlanningService(TaskPersistence):
         user_request: str,
     ) -> PlanningRunInfo:
         """Create a root run and begin planning for an existing trip."""
+        run_id = await self.create_planning_run(trip_id, user_request)
+        return await self.run_planning(run_id, trip_id, user_request)
+
+    async def create_planning_run(
+        self,
+        trip_id: UUID,
+        user_request: str,
+    ) -> UUID:
+        """Create a running record without blocking the API request."""
         async with self.session_factory() as session:
             async with session.begin():
                 trip = await TripRepository(session).get(trip_id)
                 if trip is None:
                     raise ValueError(f"Trip does not exist: {trip_id}")
+                active = await session.scalar(
+                    select(AgentRun.id).where(
+                        AgentRun.trip_id == trip_id,
+                        AgentRun.agent_name == "supervisor",
+                        AgentRun.status.in_(
+                            [AgentRunStatus.RUNNING, AgentRunStatus.RETRYING]
+                        ),
+                    )
+                )
+                if active is not None:
+                    raise ValueError("A planning run is already active for this trip")
                 trip.status = TripStatus.PLANNING
                 run = await AgentRunRepository(session).create(
                     trip_id=trip_id,
@@ -114,7 +134,15 @@ class PlanningService(TaskPersistence):
                     input={"user_request": user_request},
                     started_at=datetime.now(UTC),
                 )
-                run_id = run.id
+                return run.id
+
+    async def run_planning(
+        self,
+        run_id: UUID,
+        trip_id: UUID,
+        user_request: str,
+    ) -> PlanningRunInfo:
+        """Execute a previously created planning run."""
         initial_state: PlanningState = {
             "trip_id": trip_id,
             "run_id": run_id,
@@ -177,6 +205,23 @@ class PlanningService(TaskPersistence):
         if active is not None and not active.done():
             active.cancel()
         await self._set_run_status(run_id, AgentRunStatus.FAILED)
+
+    async def mark_interrupted_runs_resumable(self) -> int:
+        """Mark planning runs interrupted by a crash as resumable after restart."""
+        async with self.session_factory() as session:
+            async with session.begin():
+                rows = await session.scalars(
+                    select(AgentRun).where(
+                        AgentRun.agent_name == "supervisor",
+                        AgentRun.status.in_(
+                            [AgentRunStatus.RUNNING, AgentRunStatus.RETRYING]
+                        ),
+                    )
+                )
+                runs = list(rows)
+                for run in runs:
+                    run.status = AgentRunStatus.RETRYING
+                return len(runs)
 
     async def get_run_status(self, run_id: UUID) -> PlanningRunInfo:
         """Return the persisted run state and current task statuses."""
@@ -360,14 +405,74 @@ class PlanningService(TaskPersistence):
         }
         await self._save_root_output(run_id, serializable_state, interrupted)
         if not interrupted:
-            await self._persist_final_version(run_id, serializable_state)
             task_states = state.get("task_states", {})
             has_failure = any(
                 task_state.get("status")
                 in {AgentRunStatus.FAILED, AgentRunStatus.SKIPPED}
                 for task_state in task_states.values()
             )
-            status = AgentRunStatus.FAILED if has_failure else AgentRunStatus.SUCCEEDED
+            succeeded_count = sum(
+                task_state.get("status") == AgentRunStatus.SUCCEEDED
+                for task_state in task_states.values()
+            )
+            plan = state.get("plan")
+            plan_empty = plan is None or not getattr(plan, "tasks", [])
+            if plan_empty or succeeded_count == 0:
+                serializable_state["errors"] = [
+                    "Planning run executed zero tasks"
+                ]
+                await self._save_root_output(
+                    run_id,
+                    serializable_state,
+                    interrupted=False,
+                )
+                status = AgentRunStatus.FAILED
+            elif has_failure:
+                status = AgentRunStatus.FAILED
+            else:
+                if set(self.agents.names()) >= {
+                    "destination",
+                    "transport",
+                    "accommodation",
+                    "weather",
+                    "activity",
+                    "local_intelligence",
+                    "budget",
+                    "itinerary",
+                    "validation",
+                }:
+                    results = serializable_state.get("results", {})
+                    if not isinstance(results, dict):
+                        results = {}
+                    itinerary = _result_model(results.get("itinerary"), ItineraryPlan)
+                    budget = _result_model(results.get("budget"), BudgetReport)
+                    if (
+                        itinerary is None
+                        or not itinerary.days
+                        or budget is None
+                        or not budget.allocations
+                    ):
+                        serializable_state["errors"] = [
+                            "Planning run produced no persisted itinerary or budget"
+                        ]
+                        await self._save_root_output(
+                            run_id,
+                            serializable_state,
+                            interrupted=False,
+                        )
+                        status = AgentRunStatus.FAILED
+                    else:
+                        await self._persist_final_version(
+                            run_id,
+                            serializable_state,
+                        )
+                        status = AgentRunStatus.SUCCEEDED
+                else:
+                    await self._persist_final_version(
+                        run_id,
+                        serializable_state,
+                    )
+                    status = AgentRunStatus.SUCCEEDED
             await self._set_run_status(run_id, status)
         return await self.get_run_status(run_id)
 
@@ -426,6 +531,15 @@ class PlanningService(TaskPersistence):
                         session.add(day)
                         await session.flush()
                         for index, item in enumerate(day_plan.items):
+                            item_metadata = {
+                                **item.metadata,
+                                "verified": item.verified,
+                                "tentative": item.tentative,
+                                "is_estimate": item.is_estimate,
+                                "weather_sensitive": item.weather_sensitive,
+                                "source_agent": item.source_agent,
+                                "opening_hours": item.opening_hours,
+                            }
                             session.add(
                                 ItineraryItem(
                                     day_id=day.id,
@@ -440,7 +554,7 @@ class PlanningService(TaskPersistence):
                                     longitude=item.longitude,
                                     estimated_cost=item.estimated_cost,
                                     currency=item.currency,
-                                    metadata_=item.metadata,
+                                    metadata_=item_metadata,
                                 )
                             )
                 root.output = {

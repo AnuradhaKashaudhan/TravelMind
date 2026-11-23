@@ -1,6 +1,8 @@
 """PostgreSQL test database fixtures."""
 
+import asyncio
 import os
+import sys
 from collections.abc import AsyncIterator
 
 import pytest_asyncio
@@ -9,6 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 import app.models  # noqa: F401
 from app.db.base import Base
+
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 
 @pytest_asyncio.fixture

@@ -31,8 +31,8 @@ def compute_metrics(
     initial_issue_count: int = 0,
 ) -> EvaluationMetrics:
     """Compute quality and resource metrics without provider-specific assumptions."""
-    budget_accuracy = 1.0
-    if budget and budget.total_budget:
+    budget_accuracy = 0.0
+    if budget and budget.total_budget > 0:
         budget_accuracy = float(
             max(
                 Decimal("0"),
@@ -60,11 +60,12 @@ def compute_metrics(
         Decimal(str((state.get("token_usage") or {}).get("estimated_cost_usd", 0)))
         for state in states.values()
     )
-    caught = len(validation.issues) if validation else 0
+    final_issue_count = len(validation.issues) if validation else 0
+    caught = initial_issue_count
     return EvaluationMetrics(
         budget_accuracy=max(0.0, min(1.0, budget_accuracy)),
         constraint_violations_caught=caught,
-        constraint_violations_fixed=max(0, initial_issue_count - caught),
+        constraint_violations_fixed=max(0, caught - final_issue_count),
         verified_place_ratio=verified_ratio,
         total_latency_ms=latency,
         total_tokens=tokens,

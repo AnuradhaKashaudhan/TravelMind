@@ -79,7 +79,10 @@ class _GoogleGeocodeTool(Tool[Any, GeocodeOutput]):
         """Validate the response and require a first geocoding result."""
         response = _GoogleGeocodeResponse.model_validate(response_data)
         if response.status != "OK" or not response.results:
-            raise ToolError(f"Google Geocoding returned no result ({response.status})")
+            detail = response.error_message or "API not enabled or key restricted"
+            raise ToolError(
+                f"Google Geocoding failed ({response.status}): {detail}"
+            )
         return response.results[0]
 
 
