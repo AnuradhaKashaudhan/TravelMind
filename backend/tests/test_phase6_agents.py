@@ -694,6 +694,77 @@ def test_regenerate_days_rejects_duplicate_day_numbers() -> None:
         regenerate_days(invalid, {1}, requirements(), _activity_candidates())
 
 
+def test_repair_preserves_arrival_departure_and_accommodation_logistics() -> None:
+    """Targeted repair retains transport and lodging legs on repaired days."""
+    plan = ItineraryPlan(
+        days=[
+            ItineraryDayPlan(
+                day_number=1,
+                date=date(2027, 1, 1),
+                summary="Arrival",
+                items=[
+                    ItineraryItemPlan(
+                        item_type=ItineraryItemType.TRANSPORT,
+                        title="Arrival transport",
+                        start_time=time(6),
+                        end_time=time(7),
+                    ),
+                    ItineraryItemPlan(
+                        item_type=ItineraryItemType.ACCOMMODATION,
+                        title="Check-in: Hotel",
+                        start_time=time(16),
+                        end_time=time(16, 30),
+                    ),
+                ],
+            ),
+            ItineraryDayPlan(
+                day_number=2,
+                date=date(2027, 1, 2),
+                summary="Middle day",
+                items=[],
+            ),
+            ItineraryDayPlan(
+                day_number=3,
+                date=date(2027, 1, 3),
+                summary="Departure",
+                items=[
+                    ItineraryItemPlan(
+                        item_type=ItineraryItemType.ACCOMMODATION,
+                        title="Check-out: Hotel",
+                        start_time=time(7),
+                        end_time=time(7, 30),
+                    ),
+                    ItineraryItemPlan(
+                        item_type=ItineraryItemType.TRANSPORT,
+                        title="Departure transport",
+                        start_time=time(21),
+                        end_time=time(23),
+                    ),
+                ],
+            ),
+        ]
+    )
+    repaired = regenerate_days(
+        plan,
+        {1, 3},
+        requirements(),
+        _activity_candidates(),
+    )
+    preserved = {
+        item.title
+        for day in repaired.days
+        for item in day.items
+        if item.item_type
+        in {ItineraryItemType.TRANSPORT, ItineraryItemType.ACCOMMODATION}
+    }
+    assert preserved == {
+        "Arrival transport",
+        "Departure transport",
+        "Check-in: Hotel",
+        "Check-out: Hotel",
+    }
+
+
 def test_unverified_place_never_reappears_during_repair() -> None:
     """Not-found places remain excluded even when repair allows tentative items."""
     unverified = ItineraryItemPlan(
@@ -846,8 +917,9 @@ def test_day_summaries_contain_only_scheduled_items() -> None:
             assert title not in day.summary
 
 
-def test_repair_metrics_use_real_initial_issue_count() -> None:
-    """Caught and fixed counts come from the repair loop's issue snapshots."""
+@pytest.mark.asyncio
+async def test_repair_metrics_use_real_repair_loop_counts() -> None:
+    """Metrics derive caught and fixed counts from an executed repair loop."""
     report = ValidationReport(
         passed=False,
         issues=[
@@ -865,12 +937,29 @@ def test_repair_metrics_use_real_initial_issue_count() -> None:
             },
         ],
     )
-    final_report = ValidationReport(passed=True, issues=[])
+    repairs: list[set[int]] = []
+
+    async def repair(days: set[int]) -> None:
+        repairs.append(days)
+
+    async def revalidate() -> ValidationReport:
+        return ValidationReport(passed=True, issues=[])
+
+    loop = await validate_and_repair(
+        trip_id=uuid4(),
+        run_id=uuid4(),
+        report=report,
+        validate=revalidate,
+        repair=repair,
+        event_bus=InMemoryEventBus(),
+    )
     metrics = compute_metrics(
         budget=None,
         itinerary=None,
-        validation=final_report,
-        initial_issue_count=len(report.issues),
+        validation=loop.report,
+        initial_issue_count=loop.initial_issue_count,
     )
+    assert loop.iterations == 1
+    assert len(repairs) == 1
     assert metrics.constraint_violations_caught == 2
     assert metrics.constraint_violations_fixed == 2

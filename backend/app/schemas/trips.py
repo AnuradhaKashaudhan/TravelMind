@@ -111,3 +111,5 @@ class TripVersionRead(APIModel):
     budget_snapshot: dict[str, Any]
     change_reason: str | None
     created_by: str
+    label: str | None = None
+    note: str | None = None

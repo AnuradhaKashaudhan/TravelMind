@@ -48,7 +48,9 @@ def build_planning_graph(
         return {"event_log": [event.model_dump(mode="json")]}
 
     async def parse_requirements(state: PlanningState) -> dict[str, object]:
-        requirements = await supervisor.extract_requirements(state["user_request"])
+        requirements = await supervisor.extract_requirements(
+            state["user_request"], state["trip_id"]
+        )
         return {"requirements": requirements}
 
     async def clarify(state: PlanningState) -> dict[str, object]:

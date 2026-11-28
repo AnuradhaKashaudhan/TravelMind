@@ -13,7 +13,7 @@ import structlog
 
 from app.agents.grounding import GroundingService
 from app.agents.registry import build_default_agent_registry
-from app.agents.research import HeuristicPricingProvider
+from app.agents.research import DestinationResearchAgent, HeuristicPricingProvider
 from app.core.config import Settings
 from app.llm.factory import build_llm_router
 from app.llm.fake import FakeLLMClient
@@ -24,7 +24,13 @@ from app.orchestration.events import InMemoryEventBus
 from app.orchestration.executor import WorkflowExecutor
 from app.orchestration.state import PlanningState
 from app.orchestration.supervisor import SupervisorAgent
-from app.schemas.agent_io import AgentResult, SupervisorPlan, TaskSpec, TripRequirements
+from app.schemas.agent_io import (
+    AgentResult,
+    DestinationResearchOutput,
+    SupervisorPlan,
+    TaskSpec,
+    TripRequirements,
+)
 from app.tools.fake import build_fake_tool_registry
 from app.tools.registry import ToolRegistry, build_default_tool_registry
 
@@ -71,6 +77,26 @@ async def test_all_phase5_agents_return_valid_results_with_fake_providers() -> N
         assert result.data is not None
         assert result.sources
         assert result.confidence is not None
+
+
+@pytest.mark.asyncio
+async def test_geocoding_and_distance_matrix_errors_are_reported() -> None:
+    """Optional geocoding and matrix failures remain explicit in agent results."""
+    settings = Settings(use_fake_providers=True)
+    router = LLMRouter(
+        {"fake": FakeLLMClient()},
+        primary_provider="fake",
+        settings=settings,
+    )
+    context = _context("destination", router, ToolRegistry())
+    agent = DestinationResearchAgent()
+    for name in ("geocode", "distance_matrix"):
+        assert await agent.call_tool(context, name, {}) is None
+    result = agent.envelope(
+        DestinationResearchOutput(destination="Manali", overview="Test"),
+        context=context,
+    )
+    assert result.errors == ["geocode: KeyError", "distance_matrix: KeyError"]
 
 
 class _DurationAgent(BaseAgent):

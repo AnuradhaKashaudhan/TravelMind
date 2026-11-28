@@ -8,6 +8,7 @@ from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.repositories.base import BaseRepository
+from app.models.enums import VersionChangeType
 from app.models.trip import Trip, TripVersion
 
 
@@ -26,6 +27,12 @@ class TripVersionRepository(BaseRepository[TripVersion]):
         budget_snapshot: dict[str, Any] | None = None,
         change_reason: str | None = None,
         created_by: str,
+        label: str | None = None,
+        note: str | None = None,
+        parent_version_id: UUID | None = None,
+        source_run_id: UUID | None = None,
+        change_type: VersionChangeType = VersionChangeType.INITIAL,
+        change_summary: dict[str, Any] | None = None,
     ) -> TripVersion:
         """Lock the parent trip and insert the next version transactionally."""
         trip = await self.session.scalar(
@@ -45,6 +52,12 @@ class TripVersionRepository(BaseRepository[TripVersion]):
             budget_snapshot=budget_snapshot or {},
             change_reason=change_reason,
             created_by=created_by,
+            label=label,
+            note=note,
+            parent_version_id=parent_version_id,
+            source_run_id=source_run_id,
+            change_type=change_type,
+            change_summary=change_summary or {},
         )
         self.session.add(version)
         await self.session.flush()

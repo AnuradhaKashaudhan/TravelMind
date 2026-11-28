@@ -271,6 +271,31 @@ def _fake_forecast(request: ForecastInput) -> ForecastOutput:
     return ForecastOutput(provider="fake climatology", daily=daily, risks=risks)
 
 
+def _fake_geocode(request: GeocodeInput) -> GeocodeOutput:
+    """Return realistic deterministic coordinates for supported demo locations."""
+    locations = {
+        "delhi": (28.6139, 77.2090),
+        "goa": (15.2993, 74.1240),
+        "jaipur": (26.9124, 75.7873),
+        "kullu": (31.9579, 77.1095),
+        "manali": (32.2396, 77.1887),
+        "rome": (41.9028, 12.4964),
+        "shimla": (31.1048, 77.1734),
+    }
+    address = request.address.casefold()
+    location = next(
+        (coordinates for city, coordinates in locations.items() if city in address),
+        None,
+    )
+    if location is None:
+        raise ValueError(f"No fake geocoding fixture for {request.address!r}")
+    return GeocodeOutput(
+        formatted_address=request.address,
+        lat=location[0],
+        lng=location[1],
+    )
+
+
 def build_fake_tool_registry(settings: Settings) -> ToolRegistry:
     """Build the same callable tool surface without making network requests."""
     del settings
@@ -310,12 +335,10 @@ def build_fake_tool_registry(settings: Settings) -> ToolRegistry:
         ),
         FakeTool(
             name="geocode",
-            description="Return a zero-coordinate local geocoding result.",
+            description="Return deterministic coordinates for known demo locations.",
             input_schema=GeocodeInput,
             output_schema=GeocodeOutput,
-            responder=lambda request: GeocodeOutput(
-                formatted_address=request.address, lat=0, lng=0
-            ),
+            responder=_fake_geocode,
         ),
         FakeTool(
             name="reverse_geocode",

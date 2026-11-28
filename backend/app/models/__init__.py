@@ -12,6 +12,7 @@ from app.models.enums import (
     TravelerType,
     TripStatus,
     UserRole,
+    VersionChangeType,
 )
 from app.models.events import RunEvent
 from app.models.execution import AgentRun, TaskNode
@@ -55,4 +56,5 @@ __all__ = [
     "User",
     "UserPreference",
     "UserRole",
+    "VersionChangeType",
 ]

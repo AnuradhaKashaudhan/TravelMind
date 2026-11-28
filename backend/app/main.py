@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 from uuid import uuid4
 
 import structlog
@@ -28,12 +29,29 @@ from app.core.security import ensure_jwt_secret
 from app.db.session import SessionFactory, engine
 from app.llm.factory import build_llm_router
 from app.orchestration.checkpoint import postgres_checkpointer
-from app.orchestration.events import PersistentEventBus
+from app.orchestration.events import EventBus, PersistentEventBus
+from app.services.memory_service import MemoryService
 from app.services.planning_service import PlanningService
+from app.services.replanning_service import ReplanningService
 from app.tools.registry import build_default_tool_registry
 
 logger = structlog.get_logger(__name__)
 VERSION = "0.1.0"
+
+
+async def drain_background_tasks(
+    tasks: dict[object, asyncio.Task[Any]],
+    event_bus: EventBus | None,
+) -> None:
+    """Cancel and await app-owned runs before flushing their event publications."""
+    outstanding = tuple(tasks.values())
+    for task in outstanding:
+        if not task.done():
+            task.cancel()
+    if outstanding:
+        await asyncio.gather(*outstanding, return_exceptions=True)
+    if event_bus is not None:
+        await event_bus.flush()
 
 
 async def check_database() -> None:
@@ -57,6 +75,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     cache = RedisCache(redis_client)
     llm_router = None
     tool_registry = None
+    event_bus: PersistentEventBus | None = None
     try:
         async with engine.connect() as connection:
             await connection.execute(text("SELECT 1"))
@@ -104,6 +123,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 event_bus=app.state.event_bus,
                 settings=settings,
             )
+            app.state.replanning_service = ReplanningService(
+                SessionFactory,
+                app.state.event_bus,
+                app.state.planning_service,
+            )
+            app.state.memory_service = MemoryService(SessionFactory, llm_router)
             resumable = (
                 await app.state.planning_service.mark_interrupted_runs_resumable()
             )
@@ -115,23 +140,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             logger.info("infrastructure_connected")
             yield
     finally:
-        tasks = getattr(app.state, "background_tasks", {})
-        for task in list(tasks.values()):
-            task.cancel()
-        await asyncio.gather(*tasks.values(), return_exceptions=True)
         try:
-            if tool_registry is not None:
-                await tool_registry.aclose()
+            await drain_background_tasks(
+                getattr(app.state, "background_tasks", {}),
+                event_bus,
+            )
         finally:
             try:
-                if llm_router is not None:
-                    await llm_router.aclose()
+                if tool_registry is not None:
+                    await tool_registry.aclose()
             finally:
                 try:
-                    await close_cache(cache)
+                    if llm_router is not None:
+                        await llm_router.aclose()
                 finally:
-                    await engine.dispose()
-                    logger.info("infrastructure_disconnected")
+                    try:
+                        await close_cache(cache)
+                    finally:
+                        await engine.dispose()
+                        logger.info("infrastructure_disconnected")
 
 
 def create_app() -> FastAPI:
@@ -168,9 +195,11 @@ def create_app() -> FastAPI:
         bind_contextvars(request_id=request_id, trace_id=trace_id)
         request.state.request_id = request_id
         try:
-            if request.headers.get("content-length") is not None and int(
-                request.headers["content-length"]
-            ) > settings.request_body_max_bytes:
+            if (
+                request.headers.get("content-length") is not None
+                and int(request.headers["content-length"])
+                > settings.request_body_max_bytes
+            ):
                 return JSONResponse(
                     status_code=413,
                     content={

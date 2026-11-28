@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -108,6 +109,32 @@ class VersionDetail(APIModel):
     itinerary: dict[str, Any]
     budget: dict[str, Any]
     validation: dict[str, Any]
+
+
+class VersionPatchRequest(APIModel):
+    """Mutable labels and notes attached to an immutable version."""
+
+    label: str | None = Field(default=None, max_length=200)
+    note: str | None = None
+
+
+class VersionDiffResponse(APIModel):
+    """Semantic itinerary changes and Decimal budget deltas between versions."""
+
+    from_version: int
+    to_version: int
+    itinerary_changes: list[dict[str, Any]] = Field(default_factory=list)
+    days_added: list[dict[str, Any]] = Field(default_factory=list)
+    days_removed: list[dict[str, Any]] = Field(default_factory=list)
+    days_changed: list[dict[str, Any]] = Field(default_factory=list)
+    items_added: list[dict[str, Any]] = Field(default_factory=list)
+    items_removed: list[dict[str, Any]] = Field(default_factory=list)
+    items_moved: list[dict[str, Any]] = Field(default_factory=list)
+    items_modified: list[dict[str, Any]] = Field(default_factory=list)
+    cost_delta: dict[str, Any] = Field(default_factory=dict)
+    total_cost_delta: Decimal = Decimal("0")
+    validation_status_change: dict[str, Any] = Field(default_factory=dict)
+    budget_delta: dict[str, Any] = Field(default_factory=dict)
 
 
 class CollaboratorRequest(APIModel):

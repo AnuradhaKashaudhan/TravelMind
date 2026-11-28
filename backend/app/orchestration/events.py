@@ -34,6 +34,9 @@ class EventType(StrEnum):
     REPAIR_STARTED = "repair_started"
     REPAIR_COMPLETED = "repair_completed"
     VALIDATION_PASSED = "validation_passed"
+    REPLAN_STARTED = "replan_started"
+    REPLAN_IMPACT_COMPUTED = "replan_impact_computed"
+    REPLAN_COMPLETED = "replan_completed"
 
 
 class WorkflowEvent(BaseModel):
@@ -47,7 +50,9 @@ class WorkflowEvent(BaseModel):
     sequence: int = 0
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     task_key: str | None = None
-    payload: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
+    payload: dict[
+        str, str | int | float | bool | list[str] | None
+    ] = Field(default_factory=dict)
 
 
 class EventBus(Protocol):
@@ -55,6 +60,9 @@ class EventBus(Protocol):
 
     async def publish(self, event: WorkflowEvent) -> None:
         """Publish one event to active subscribers."""
+
+    async def flush(self) -> None:
+        """Wait for pending event publications to finish."""
 
     def subscribe(
         self,
@@ -88,6 +96,9 @@ class InMemoryEventBus:
                     pass
                 subscriber.put_nowait(emitted)
 
+    async def flush(self) -> None:
+        """Return after synchronous in-memory publications have completed."""
+
     async def _subscribe_queue(
         self,
         queue: asyncio.Queue[WorkflowEvent | None],
@@ -99,9 +110,8 @@ class InMemoryEventBus:
         try:
             while (event := await queue.get()) is not None:
                 if (
-                    (run_id is None or event.run_id == run_id)
-                    and event.sequence > last_seq
-                ):
+                    run_id is None or event.run_id == run_id
+                ) and event.sequence > last_seq:
                     yield event
         finally:
             self._subscribers.discard(queue)
@@ -160,6 +170,11 @@ class PersistentEventBus(InMemoryEventBus):
                     except asyncio.QueueEmpty:
                         pass
                     subscriber.put_nowait(emitted)
+
+    async def flush(self) -> None:
+        """Wait for any in-flight database-backed publication to commit."""
+        async with self._publish_lock:
+            pass
 
     async def replay(
         self,

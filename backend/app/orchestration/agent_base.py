@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.llm.router import LLMRouter
 from app.schemas.agent_io import AgentResult, TaskSpec
@@ -26,6 +26,7 @@ class AgentContext(BaseModel):
     logger: Any
     deadline: datetime | None = None
     degraded_input_note: str | None = None
+    tool_errors: list[str] = Field(default_factory=list)
 
 
 class BaseAgent(ABC):

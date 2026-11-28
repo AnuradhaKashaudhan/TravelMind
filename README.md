@@ -1,8 +1,8 @@
 # TravelMind
 
 TravelMind is an autonomous multi-agent AI travel-planning platform. This
-repository is being built in ten phases. Phase 7 implementation is in validation
-and remains unchecked until its DONE MEANS criteria pass.
+repository is being built in ten phases. Phase 7 is complete and merged. Phase 8
+memory, partial replanning, and itinerary versioning is in progress.
 
 ## Architecture
 
@@ -147,6 +147,14 @@ real services, set `GEMINI_API_KEY`, `GOOGLE_MAPS_API_KEY`, and optionally
 `WEATHER_API_KEY` in `.env`, then run `python scripts/smoke_tools.py`. For
 no-network behavior, set `USE_FAKE_PROVIDERS=true`.
 
+## Phase 8 memory and replanning
+
+Phase 8 adds owner-scoped pgvector memories, explicit preference learning,
+minimal task-impact replanning, weather risk proposals, and immutable itinerary
+version diffs/restores. Memory failures degrade without failing planning.
+Replanning reuses stored task results outside the impact set and never approves
+booking or payment actions.
+
 ## Phase checklist
 
 - [x] Phase 1 — Project Foundation
@@ -155,7 +163,7 @@ no-network behavior, set `USE_FAKE_PROVIDERS=true`.
 - [x] Phase 4 — Agent orchestration
 - [x] Phase 5 — Agents
 - [x] Phase 6 — Planning workflows
-- [ ] Phase 7 — API capabilities
-- [ ] Phase 8 — Memory (pgvector), partial replanning, itinerary versioning
+- [x] Phase 7 — API capabilities
+- [x] Phase 8 — Memory (pgvector), partial replanning, itinerary versioning
 - [ ] Phase 9 — Frontend
 - [ ] Phase 10 — Testing, evaluation, security hardening, deployment, docs

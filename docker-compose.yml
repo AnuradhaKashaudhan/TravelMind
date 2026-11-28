@@ -2,6 +2,7 @@ services:
   backend:
     build:
       context: ./backend
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
     ports:
       - "8000:8000"
     volumes:
@@ -62,6 +63,12 @@ services:
       REQUEST_BODY_MAX_BYTES: ${REQUEST_BODY_MAX_BYTES:-1000000}
       MAX_WEBSOCKET_CONNECTIONS_PER_USER: ${MAX_WEBSOCKET_CONNECTIONS_PER_USER:-5}
       WEBSOCKET_QUEUE_SIZE: ${WEBSOCKET_QUEUE_SIZE:-100}
+      MEMORY_ENABLED_DEFAULT: ${MEMORY_ENABLED_DEFAULT:-true}
+      MEMORY_MIN_SIMILARITY: ${MEMORY_MIN_SIMILARITY:-0.55}
+      MEMORY_MAX_ITEMS: ${MEMORY_MAX_ITEMS:-8}
+      MEMORY_ITEM_MAX_CHARS: ${MEMORY_ITEM_MAX_CHARS:-300}
+      MEMORY_CONTEXT_MAX_CHARS: ${MEMORY_CONTEXT_MAX_CHARS:-1500}
+      MEMORY_RETENTION_DAYS: ${MEMORY_RETENTION_DAYS:-0}
       DOCS_ENABLED: ${DOCS_ENABLED:-true}
       ENVIRONMENT: ${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}

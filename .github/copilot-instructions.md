@@ -131,3 +131,21 @@ provides local infrastructure.
 - Use typed Pydantic request/response models, consistent
   `{error: {code, message, request_id}}` errors, request IDs, security headers,
   configurable CORS, body limits, and production documentation controls.
+
+## Phase 8 memory, replanning, and versioning conventions
+
+- Store preference, trip, and execution memories with 768-dimensional embeddings
+  and strictly owner-scoped pgvector retrieval.
+- Treat memory text as untrusted context, sanitize instruction payloads and
+  secrets, and cap prompt/retrieval text. Never let memory override stated
+  user input or leak across users.
+- Learn preferences only from explicit user signals. Re-embed preference
+  summaries and retain confidence counters; never infer memory from LLM guesses.
+- Map replan changes to root task invalidations and affected downstream tasks.
+  Reuse latest succeeded results for untouched tasks and retain active-run
+  exclusivity per trip.
+- Create a new immutable TripVersion for every replan or restore. Restore copies
+  the source snapshot and never mutates history. Only label/note may change.
+- Replan diffs and money deltas use Decimal and pure deterministic functions.
+- Weather checks only propose replans; applying one requires an explicit API
+  call. Booking and payment actions remain approval-gated.

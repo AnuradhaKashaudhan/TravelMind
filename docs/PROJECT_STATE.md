@@ -1,18 +1,23 @@
 # TravelMind Project State Audit
 
 **Audit date:** 2026-11-17
-**Scope:** Current repository state through Phase 6 implementation. This document
-retains the original Phase 1–3 audit detail below and adds the current workflow
-status.
+**Scope:** Historical Phase 1–6 audit with a Phase 7–8 status update. The detailed
+findings below retain the original audit context and should not be read as a
+current re-audit of Phases 1–6.
 
 ## Current phase status
 
-- Phases 1–5 are complete and committed.
-- Phase 6 is complete: deterministic Decimal budget optimization,
+- Phases 1–6 are complete and committed.
+- Phase 6 implemented deterministic Decimal budget optimization,
   itinerary generation, validation, bounded repair, final TripVersion
   persistence, evaluation metrics, and the full-plan fake demo are implemented.
-- Phase 7 API routes/WebSockets are implemented and validation is in progress.
-- Phase 8 memory/replanning remains out of scope.
+- Phase 7 API routes/WebSockets are complete and merged.
+- Phase 8 memory/replanning/versioning is implemented: memories use
+  service-owned transactions and owner-scoped retrieval; replans run affected
+  tasks through the shared workflow executor with saved successful results
+  pre-seeded; versions remain immutable and restore creates a new version.
+- The Phase 8 demo exercises registration, planning, memory retrieval,
+  reduce-budget replanning, activity replacement, diffs, and restore.
 
 ## 1. Project tree
 
@@ -385,9 +390,9 @@ All commands were run inside the backend container:
 
 | Command | Actual result |
 |---|---|
-| `docker compose exec -e TEST_DATABASE_URL=… backend pytest -q` | `27 passed in 10.45s` |
+| `docker compose exec -e TEST_DATABASE_URL=… backend pytest -q -rs` | `143 passed, 7 skipped` (live-provider tests skipped) |
 | `docker compose exec backend ruff check .` | `All checks passed!` |
-| `docker compose exec backend mypy app` | `Success: no issues found in 59 source files` |
+| `docker compose exec backend mypy app` | `Success: no issues found in 96 source files` |
 | `docker compose exec backend alembic check` | `No new upgrade operations detected.` |
 
 The first attempt was unable to run because the backend service was stopped; after starting the Compose backend and its dependencies, the exact checks completed successfully.
@@ -401,9 +406,12 @@ Test files and coverage:
 - `tests/test_phase3_registry.py` — Fake tool registry names/specs and LangChain invocation.
 - `tests/test_phase3_resilience.py` — Transient retry filtering, circuit transitions, token-bucket throttling, structured-output repair, provider fallback, model role override, and usage tracking.
 - `tests/test_phase3_tools.py` — Tool cache/lock behavior; mocked Places, geocoding, route and matrix normalization; weather primary/fallback/risk behavior; heuristic fare estimate labeling.
+- `tests/test_phase8_memory.py` — PostgreSQL-backed memory owner isolation, service-owned transactions, explicit learning, idempotent writes, and embedding-failure degradation.
+- `tests/test_phase8_replanning.py` — PostgreSQL-backed API replan impact, task execution, event, authorization, concurrency, preview, weather proposal, and fake-provider itinerary checks.
+- `tests/test_phase8_versions.py` — Immutable restore, version diffs, metadata aliases, and authorization.
 - `tests/conftest.py` — Creates the vector extension and model tables for each database test, then drops all model tables during teardown.
 
-## 12. Known issues and risks
+## 12. Known issues and risks (original audit findings)
 
 - No Phase 4 graph, agent implementation, application service, or tool/LLM API route exists yet; `app/orchestration`, `app/agents`, `app/services`, and `app/api` have no implementation beyond package initializers. Phase 4 must add the workflow and wire the existing contracts, persistence, LLM router, and tools.
 - `SupervisorPlan`/`TaskSpec` do not validate task-key uniqueness, dependency references, or DAG acyclicity. Phase 4 must establish and test those invariants before graph compilation/execution.

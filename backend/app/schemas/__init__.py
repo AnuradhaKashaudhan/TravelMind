@@ -20,6 +20,7 @@ from app.schemas.approvals import (
     ApprovalRequestCreate,
     ApprovalRequestRead,
 )
+from app.schemas.memory import MemoryRead, MemorySearchItem, MemorySearchRequest
 from app.schemas.trips import TripCreate, TripRead, TripUpdate, TripVersionRead
 from app.schemas.users import (
     UserCreate,
@@ -41,6 +42,9 @@ __all__ = [
     "DestinationResearchOutput",
     "ItineraryPlan",
     "LocalIntelligenceOutput",
+    "MemoryRead",
+    "MemorySearchItem",
+    "MemorySearchRequest",
     "SupervisorPlan",
     "TaskSpec",
     "TransportOutput",

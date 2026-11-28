@@ -23,7 +23,11 @@ logger = structlog.get_logger(__name__)
 
 def is_terminal_event(event: WorkflowEvent) -> bool:
     """Return whether a workflow event ends a WebSocket stream."""
-    return event.event_type.value in {"run_completed", "run_failed"}
+    return event.event_type.value in {
+        "run_completed",
+        "run_failed",
+        "replan_completed",
+    }
 
 
 async def close_after_terminal_event(

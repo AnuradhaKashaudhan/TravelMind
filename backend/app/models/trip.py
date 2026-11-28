@@ -20,6 +20,10 @@ from sqlalchemy import (
     Time,
     UniqueConstraint,
     Uuid,
+    text,
+)
+from sqlalchemy import (
+    Enum as SAEnum,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -30,6 +34,7 @@ from app.models.enums import (
     ItineraryItemType,
     TravelerType,
     TripStatus,
+    VersionChangeType,
 )
 from app.models.types import enum_column
 
@@ -108,6 +113,10 @@ class TripVersion(TimestampedModel):
         CheckConstraint(
             "version_number >= 1", name="ck_trip_versions_version_positive"
         ),
+        CheckConstraint(
+            "change_type IN ('initial', 'replan', 'manual_edit', 'restore')",
+            name="ck_trip_versions_change_type",
+        ),
     )
 
     trip_id: Mapped[UUID] = mapped_column(
@@ -122,6 +131,32 @@ class TripVersion(TimestampedModel):
     )
     change_reason: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(String(100), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(200))
+    note: Mapped[str | None] = mapped_column(Text)
+    parent_version_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("trip_versions.id", ondelete="SET NULL"),
+    )
+    source_run_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("agent_runs.id", ondelete="SET NULL"),
+    )
+    change_type: Mapped[VersionChangeType] = mapped_column(
+        SAEnum(
+            VersionChangeType,
+            values_callable=lambda values: [value.value for value in values],
+            native_enum=False,
+            create_constraint=False,
+            validate_strings=True,
+            length=50,
+        ),
+        default=VersionChangeType.INITIAL,
+        server_default=VersionChangeType.INITIAL.value,
+        nullable=False,
+    )
+    change_summary: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False
+    )
 
     trip: Mapped[Trip] = relationship(back_populates="versions")
     days: Mapped[list[ItineraryDay]] = relationship(

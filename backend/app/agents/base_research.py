@@ -48,6 +48,9 @@ class ResearchAgent(BaseAgent, Generic[OutputT]):
                 for key, value in context.upstream_results.items()
             },
             "degraded_input_note": context.degraded_input_note,
+            "known_preferences": (
+                str(context.state.get("memory_context", ""))[:2000] or "None"
+            ),
         }
         return [
             {"role": "system", "content": template},
@@ -72,6 +75,7 @@ class ResearchAgent(BaseAgent, Generic[OutputT]):
         try:
             return cast(object, await context.tool_registry.get(name).run(payload))
         except Exception as error:
+            context.tool_errors.append(f"{name}: {type(error).__name__}")
             context.logger.warning(
                 "research_tool_degraded",
                 tool=name,
@@ -86,6 +90,7 @@ class ResearchAgent(BaseAgent, Generic[OutputT]):
         sources: list[str] | None = None,
         confidence: float = 0.0,
         errors: list[str] | None = None,
+        context: AgentContext | None = None,
     ) -> AgentResult:
         """Wrap typed output in the standard result envelope."""
         return AgentResult(
@@ -94,7 +99,11 @@ class ResearchAgent(BaseAgent, Generic[OutputT]):
             data=data.model_dump(mode="json"),
             sources=sorted(set(sources or [])),
             confidence=max(0.0, min(1.0, confidence)),
-            errors=errors or [],
+            errors=list(
+                dict.fromkeys(
+                    [*(errors or []), *(context.tool_errors if context else [])]
+                )
+            ),
         )
 
     @abstractmethod

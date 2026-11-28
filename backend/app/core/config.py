@@ -87,6 +87,12 @@ class Settings(BaseSettings):
     request_body_max_bytes: int = Field(default=1_000_000, ge=1024)
     max_websocket_connections_per_user: int = Field(default=5, ge=1)
     websocket_queue_size: int = Field(default=100, ge=1)
+    memory_enabled_default: bool = True
+    memory_min_similarity: float = Field(default=0.55, ge=-1, le=1)
+    memory_max_items: int = Field(default=8, ge=1, le=100)
+    memory_item_max_chars: int = Field(default=300, ge=1)
+    memory_context_max_chars: int = Field(default=1500, ge=1)
+    memory_retention_days: int = Field(default=0, ge=0)
     docs_enabled: bool = True
     environment: str = "development"
     log_level: str = "INFO"

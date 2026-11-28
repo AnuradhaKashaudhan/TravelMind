@@ -173,8 +173,7 @@ def regenerate_days(
     by_number = {day.day_number: day for day in replacement.days}
     expected_days = (
         (requirements.end_date - requirements.start_date).days + 1
-        if requirements.start_date is not None
-        and requirements.end_date is not None
+        if requirements.start_date is not None and requirements.end_date is not None
         else len(original_numbers)
     )
     if set(by_number) != set(original_numbers) and len(by_number) == expected_days:

@@ -32,7 +32,7 @@ from app.core.security import (
 from app.db.session import get_db
 from app.llm.fake import FakeLLMClient
 from app.llm.router import LLMRouter
-from app.main import app
+from app.main import app, drain_background_tasks
 from app.models.enums import (
     AgentRunStatus,
     ApprovalActionType,
@@ -260,6 +260,9 @@ async def test_http_booking_approve_releases_gated_task(
                 break
             await asyncio.sleep(0.01)
         assert run.json()["status"] == "succeeded"
+        run_task = app.state.background_tasks.get(UUID(run_id))
+        if run_task is not None:
+            await run_task
     finally:
         await engine.dispose()
 
@@ -283,7 +286,8 @@ async def test_http_booking_reject_keeps_task_blocked(
         },
     )
     trip = created.json()
-    _, booking_agent, _, engine = await _install_http_booking_service(app.state)
+    service, booking_agent, _, engine = await _install_http_booking_service(app.state)
+    run_task: asyncio.Task[object] | None = None
     try:
         plan = await client.post(
             f"/api/v1/trips/{trip['id']}/plan",
@@ -291,6 +295,8 @@ async def test_http_booking_reject_keeps_task_blocked(
             json={"user_request": "Plan and reject booking"},
         )
         assert plan.status_code == 202
+        run_task = app.state.background_tasks.get(UUID(plan.json()["run_id"]))
+        assert run_task is not None
         for _ in range(100):
             pending = await client.get(
                 f"/api/v1/trips/{trip['id']}/approvals",
@@ -307,7 +313,7 @@ async def test_http_booking_reject_keeps_task_blocked(
         )
         assert rejected.status_code == 200
         assert rejected.json()["status"] == "rejected"
-        await asyncio.sleep(0.05)
+        await run_task
         assert booking_agent.calls == 0
         listed = await client.get(
             f"/api/v1/trips/{trip['id']}/approvals",
@@ -316,7 +322,39 @@ async def test_http_booking_reject_keeps_task_blocked(
         assert listed.status_code == 200
         assert listed.json()[0]["status"] == "rejected"
     finally:
+        await drain_background_tasks(
+            app.state.background_tasks,
+            service.event_bus,
+        )
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_drain_background_tasks_awaits_runs_then_flushes_events() -> None:
+    """Shutdown waits for canceled runs before flushing their event bus."""
+    completed: list[str] = []
+    started = asyncio.Event()
+
+    async def run() -> None:
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            completed.append("run")
+
+    class FlushTrackingEventBus(InMemoryEventBus):
+        async def flush(self) -> None:
+            completed.append("flush")
+
+    task = asyncio.create_task(run())
+    await started.wait()
+    await drain_background_tasks(
+        {uuid4(): task},
+        FlushTrackingEventBus(),
+    )
+
+    assert task.cancelled()
+    assert completed == ["run", "flush"]
 
 
 @pytest.mark.asyncio

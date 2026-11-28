@@ -75,5 +75,8 @@ class UserPreference(TimestampedModel):
         JSONB, default=list, nullable=False
     )
     embedding: Mapped[list[float] | None] = mapped_column(Vector(768))
+    memory_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="true", nullable=False
+    )
 
     user: Mapped[User] = relationship(back_populates="preference")

@@ -1,13 +1,15 @@
 """Memory repository, including pgvector cosine similarity search."""
 
 from collections.abc import Sequence
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.repositories.base import BaseRepository
+from app.models.enums import MemoryType
 from app.models.memory import TripMemory
 
 
@@ -17,6 +19,49 @@ class MemoryRepository(BaseRepository[TripMemory]):
     def __init__(self, session: AsyncSession) -> None:
         """Initialize the repository for trip memories."""
         super().__init__(session, TripMemory)
+
+    async def create_or_get(
+        self,
+        *,
+        user_id: UUID,
+        trip_id: UUID | None,
+        memory_type: MemoryType,
+        content: str,
+        content_hash: str,
+        metadata_: dict[str, Any],
+        embedding: list[float] | None,
+    ) -> TripMemory:
+        """Insert a user-scoped memory once, returning its existing row on conflict."""
+        statement = (
+            insert(TripMemory)
+            .values(
+                user_id=user_id,
+                trip_id=trip_id,
+                memory_type=memory_type,
+                content=content,
+                content_hash=content_hash,
+                metadata_=metadata_,
+                embedding=embedding,
+            )
+            .on_conflict_do_nothing(constraint="uq_trip_memories_user_content_hash")
+            .returning(TripMemory.id)
+        )
+        memory_id = await self.session.scalar(statement)
+        if memory_id is not None:
+            memory = await self.session.get(TripMemory, memory_id)
+            if memory is None:
+                raise RuntimeError("Inserted memory could not be reloaded")
+            return memory
+
+        existing = await self.session.scalar(
+            select(TripMemory).where(
+                TripMemory.user_id == user_id,
+                TripMemory.content_hash == content_hash,
+            )
+        )
+        if existing is None:
+            raise RuntimeError("Memory insert conflicted without an existing row")
+        return existing
 
     async def similarity_search(
         self,

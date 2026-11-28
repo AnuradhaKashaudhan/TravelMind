@@ -71,6 +71,15 @@ class MemoryType(StrEnum):
     EXECUTION = "execution"
 
 
+class VersionChangeType(StrEnum):
+    """Kinds of immutable trip-version changes."""
+
+    INITIAL = "initial"
+    REPLAN = "replan"
+    MANUAL_EDIT = "manual_edit"
+    RESTORE = "restore"
+
+
 class CollaboratorRole(StrEnum):
     """Permissions for a trip collaborator."""
 

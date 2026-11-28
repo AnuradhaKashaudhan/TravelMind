@@ -60,3 +60,4 @@ class PlanningState(TypedDict, total=False):
     errors: list[str]
     run_id: UUID
     event_log: Annotated[list[dict[str, object]], operator.add]
+    memory_context: str

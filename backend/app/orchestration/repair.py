@@ -83,9 +83,7 @@ async def validate_and_repair(
                     payload={"iteration": iterations},
                 )
             )
-            return RepairLoopResult(
-                current, iterations, "passed", initial_issue_count
-            )
+            return RepairLoopResult(current, iterations, "passed", initial_issue_count)
         if iterations >= max_iterations or not all(
             issue.auto_fixable for issue in blocking
         ):

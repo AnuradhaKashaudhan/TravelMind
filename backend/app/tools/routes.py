@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from app.core.config import get_settings
+from app.core.exceptions import ToolError
 from app.tools.base import Tool
 from app.tools.google_maps import GoogleMapsClient
 from app.tools.schemas import (
@@ -20,8 +22,21 @@ from app.tools.schemas import (
 
 _FIELD_MASK = "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline"
 _MATRIX_FIELD_MASK = (
-    "originIndex,destinationIndex,duration,distanceMeters,status,condition"
+    "originIndex,destinationIndex,distanceMeters,duration,status,condition"
 )
+
+
+def _raise_routes_api_error(response: httpx.Response, api_name: str) -> None:
+    """Raise a clear restriction error for Routes API denials."""
+    if response.status_code == 403:
+        detail = ""
+        try:
+            payload = response.json()
+            detail = str(payload)
+        except (json.JSONDecodeError, ValueError):
+            detail = response.text
+        if "REQUEST_DENIED" in detail or response.status_code == 403:
+            raise ToolError(f"{api_name}: API not enabled or key restricted")
 
 
 class _GooglePolyline(BaseModel):
@@ -100,6 +115,7 @@ class RouteTool(Tool[RouteInput, RouteOutput]):
                 "polylineEncoding": "ENCODED_POLYLINE",
             },
         )
+        _raise_routes_api_error(response, "Google Routes Directions API")
         response.raise_for_status()
         result = _GoogleRouteResponse.model_validate(response.json())
         if not result.routes:
@@ -148,6 +164,7 @@ class DistanceMatrixTool(Tool[DistanceMatrixInput, DistanceMatrixOutput]):
                 "travelMode": _travel_mode(payload.mode),
             },
         )
+        _raise_routes_api_error(response, "Google Routes Distance Matrix API")
         response.raise_for_status()
         data = response.json()
         if not isinstance(data, list):

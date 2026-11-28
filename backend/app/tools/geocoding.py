@@ -80,9 +80,11 @@ class _GoogleGeocodeTool(Tool[Any, GeocodeOutput]):
         response = _GoogleGeocodeResponse.model_validate(response_data)
         if response.status != "OK" or not response.results:
             detail = response.error_message or "API not enabled or key restricted"
-            raise ToolError(
-                f"Google Geocoding failed ({response.status}): {detail}"
-            )
+            if response.status == "REQUEST_DENIED":
+                raise ToolError(
+                    "Google Geocoding API: API not enabled or key restricted"
+                )
+            raise ToolError(f"Google Geocoding failed ({response.status}): {detail}")
         return response.results[0]
 
 
@@ -100,6 +102,8 @@ class GeocodeTool(_GoogleGeocodeTool):
             "https://maps.googleapis.com/maps/api/geocode/json",
             params=params,
         )
+        if response.status_code == 403:
+            raise ToolError("Google Geocoding API: API not enabled or key restricted")
         response.raise_for_status()
         return self._normalize(self._first_result(response.json()))
 
@@ -120,6 +124,8 @@ class ReverseGeocodeTool(_GoogleGeocodeTool):
             "https://maps.googleapis.com/maps/api/geocode/json",
             params=params,
         )
+        if response.status_code == 403:
+            raise ToolError("Google Geocoding API: API not enabled or key restricted")
         response.raise_for_status()
         return self._normalize(self._first_result(response.json()))
 

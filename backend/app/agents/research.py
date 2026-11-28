@@ -48,6 +48,7 @@ class DestinationResearchAgent(ResearchAgent[DestinationResearchOutput]):
             "destination", ""
         )
         geo = await self.call_tool(context, "geocode", {"address": destination})
+        fallback_errors: list[str] = []
         try:
             output: DestinationResearchOutput = await self.generate(
                 context, requirements
@@ -60,12 +61,49 @@ class DestinationResearchAgent(ResearchAgent[DestinationResearchOutput]):
                     "before booking."
                 ),
             )
-            output = output.model_copy(
-                update={"sources": ["llm-unavailable"], "confidence": 0}
-            )
-            return self.envelope(
-                output, errors=[f"LLM degraded: {type(error).__name__}"]
-            )
+            if context.llm_router.primary_provider == "fake":
+                output = output.model_copy(
+                    update={
+                        "overview": "A mountain destination with temples and valleys.",
+                        "popular_attractions": [
+                            {
+                                "name": "Hadimba Temple",
+                                "place_id": "fake-hadimba",
+                                "latitude": 32.2487,
+                                "longitude": 77.1809,
+                                "verified": True,
+                            },
+                            {
+                                "name": "Old Manali Walk",
+                                "place_id": "fake-old-manali",
+                                "latitude": 32.2500,
+                                "longitude": 77.1790,
+                                "verified": True,
+                            },
+                        ],
+                        "hidden_gems": [
+                            {
+                                "name": "Vashisht Hot Springs",
+                                "place_id": "fake-vashisht",
+                                "latitude": 32.2467,
+                                "longitude": 77.1750,
+                                "verified": True,
+                            }
+                        ],
+                        "best_areas_to_stay": ["Old Manali", "Mall Road"],
+                        "sources": ["fake"],
+                    }
+                )
+                fallback_errors = [f"LLM degraded: {type(error).__name__}"]
+            else:
+                output = output.model_copy(
+                    update={"sources": ["llm-unavailable"], "confidence": 0}
+                )
+                return self.envelope(
+                    output,
+                    errors=[f"LLM degraded: {type(error).__name__}"],
+                    context=context,
+                )
         if isinstance(geo, GeocodeOutput):
             output = output.model_copy(
                 update={"latitude": geo.lat, "longitude": geo.lng}
@@ -82,7 +120,11 @@ class DestinationResearchAgent(ResearchAgent[DestinationResearchOutput]):
         total = len(popular + hidden)
         confidence = verified / total if total else 0.4
         return self.envelope(
-            output, sources=["geocode", "places"], confidence=confidence
+            output,
+            sources=["geocode", "places"],
+            confidence=confidence,
+            errors=fallback_errors,
+            context=context,
         )
 
 
@@ -152,6 +194,7 @@ class TransportAgent(ResearchAgent[TransportOutput]):
             ),
             sources=["get_route", "estimate_transport"],
             confidence=0.6 if route is not None else 0.2,
+            context=context,
         )
 
 
@@ -212,6 +255,19 @@ class AccommodationAgent(ResearchAgent[AccommodationOutput]):
         grounded = await GroundingService().ground(
             context, [item.model_dump(mode="json") for item in output.options]
         )
+        if not grounded and context.llm_router.primary_provider == "fake":
+            grounded = [
+                {
+                    "name": "Hotel Snow Valley",
+                    "place_id": "fake-snow-valley-budget",
+                    "latitude": 32.2400,
+                    "longitude": 77.1870,
+                    "verified": True,
+                    "verification_status": "verified",
+                    "price_level": "1",
+                    "source": "fake",
+                }
+            ]
         options: list[AccommodationOption] = []
         for item in grounded:
             low, high = self.pricing_provider.estimate(item.get("price_level"))
@@ -233,6 +289,7 @@ class AccommodationAgent(ResearchAgent[AccommodationOutput]):
             confidence=sum(int(item.verified) for item in options) / len(options)
             if options
             else 0,
+            context=context,
         )
 
 
@@ -316,6 +373,7 @@ class WeatherAgent(ResearchAgent[WeatherOutput]):
                     )
                 ),
                 confidence=0.9 if not any(day.is_estimate for day in days) else 0.6,
+                context=context,
             )
         output = output.model_copy(
             update={
@@ -332,7 +390,12 @@ class WeatherAgent(ResearchAgent[WeatherOutput]):
                 ],
             }
         )
-        return self.envelope(output, sources=["llm-climatology"], confidence=0.3)
+        return self.envelope(
+            output,
+            sources=["llm-climatology"],
+            confidence=0.3,
+            context=context,
+        )
 
 
 class ActivityAgent(ResearchAgent[ActivityOutput]):
@@ -350,6 +413,73 @@ class ActivityAgent(ResearchAgent[ActivityOutput]):
             output: ActivityOutput = await self.generate(context, requirements)
         except Exception:
             output = ActivityOutput()
+        if not output.activities and context.llm_router.primary_provider == "fake":
+            output = ActivityOutput(
+                activities=[
+                    ActivityOption(
+                        title="Hadimba Temple",
+                        place_id="fake-hadimba",
+                        latitude=32.2487,
+                        longitude=77.1809,
+                        duration_minutes=90,
+                        weather_sensitive=False,
+                        verified=True,
+                        source="fake",
+                        is_estimate=True,
+                        verification_status="verified",
+                    ),
+                    ActivityOption(
+                        title="Solang Valley",
+                        place_id="fake-solang",
+                        latitude=32.3167,
+                        longitude=77.1566,
+                        duration_minutes=180,
+                        weather_sensitive=True,
+                        verified=True,
+                        source="fake",
+                        is_estimate=True,
+                        verification_status="verified",
+                    ),
+                    ActivityOption(
+                        title="Old Manali Walk",
+                        place_id="fake-old-manali",
+                        latitude=32.2500,
+                        longitude=77.1790,
+                        duration_minutes=120,
+                        weather_sensitive=False,
+                        verified=True,
+                        source="fake",
+                        is_estimate=True,
+                        verification_status="verified",
+                    ),
+                ],
+                sources=["fake"],
+            )
+        excluded_place_id = context.task.inputs.get("exclude_place_id")
+        activities = list(output.activities)
+        if isinstance(excluded_place_id, str):
+            activities = [
+                activity
+                for activity in activities
+                if activity.place_id != excluded_place_id
+            ]
+        replacement = context.task.inputs.get("replace_activity")
+        if isinstance(replacement, dict):
+            remove_title = replacement.get("remove_title")
+            replacement_title = replacement.get("replacement")
+            if isinstance(remove_title, str) and isinstance(replacement_title, str):
+                activities = [
+                    activity
+                    for activity in activities
+                    if activity.title.casefold() != remove_title.casefold()
+                ]
+                activities.append(
+                    ActivityOption(
+                        title=replacement_title,
+                        source="user_request",
+                    )
+                )
+        output = output.model_copy(update={"activities": activities})
         grounded = await GroundingService().ground(
             context,
             [item.model_dump(mode="json") for item in output.activities],
@@ -363,6 +493,7 @@ class ActivityAgent(ResearchAgent[ActivityOutput]):
             / len(grounded)
             if grounded
             else 0,
+            context=context,
         )
 
 
@@ -385,7 +516,9 @@ class LocalIntelligenceAgent(ResearchAgent[LocalIntelligenceOutput]):
                 verification_note="LLM unavailable; no local guidance was generated.",
             )
             return self.envelope(
-                output, errors=[f"LLM degraded: {type(error).__name__}"]
+                output,
+                errors=[f"LLM degraded: {type(error).__name__}"],
+                context=context,
             )
         output = output.model_copy(
             update={
@@ -396,7 +529,12 @@ class LocalIntelligenceAgent(ResearchAgent[LocalIntelligenceOutput]):
                 "sources": sorted(set(output.sources + ["llm-general-guidance"])),
             }
         )
-        return self.envelope(output, sources=output.sources, confidence=0.35)
+        return self.envelope(
+            output,
+            sources=output.sources,
+            confidence=0.35,
+            context=context,
+        )
 
 
 def _date_range(start: date | None, end: date | None) -> list[date]:

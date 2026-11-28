@@ -14,6 +14,7 @@ from redis.asyncio import Redis
 
 import app.tools.base as tool_base
 from app.core.cache import RedisCache
+from app.core.exceptions import ExternalServiceError
 from app.core.resilience import AsyncRateLimiter, CircuitBreaker
 from app.tools.base import Tool
 from app.tools.geocoding import GeocodeTool, ReverseGeocodeTool
@@ -190,6 +191,28 @@ async def test_maps_tools_parse_and_normalize_recorded_responses(
     )
     assert matrix.elements[0].distance_m == 41100
     assert matrix.elements[1].status == "ROUTE_NOT_FOUND"
+    await client.aclose()
+
+
+async def test_geocode_and_distance_matrix_errors_are_explicit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Geocoding and route-matrix provider failures retain explicit errors."""
+    _install_memory_cache(monkeypatch)
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"error": "temporarily unavailable"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    maps = GoogleMapsClient(SecretStr("test-key"), http_client=client)
+    geocode = GeocodeTool(maps=maps)
+    matrix = DistanceMatrixTool(maps=maps)
+    geocode.retries = 0
+    matrix.retries = 0
+    with pytest.raises(ExternalServiceError, match="temporarily unavailable"):
+        await geocode.run({"address": "Manali"})
+    with pytest.raises(ExternalServiceError, match="temporarily unavailable"):
+        await matrix.run({"origins": ["Manali"], "destinations": ["Kullu"]})
     await client.aclose()
 
 

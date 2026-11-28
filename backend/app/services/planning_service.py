@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Any, TypeAlias, TypeVar
 from uuid import UUID
 
+import structlog
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
@@ -25,7 +26,9 @@ from app.llm.router import LLMRouter
 from app.models.enums import (
     AgentRunStatus,
     ApprovalStatus,
+    MemoryType,
     TripStatus,
+    VersionChangeType,
 )
 from app.models.execution import AgentRun
 from app.models.trip import BudgetCategory, BudgetEntry, ItineraryDay, ItineraryItem
@@ -45,6 +48,7 @@ from app.schemas.agent_io import (
     TripRequirements,
     ValidationReport,
 )
+from app.services.memory_service import MemoryService
 from app.tools.registry import ToolRegistry
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -88,6 +92,7 @@ class PlanningService(TaskPersistence):
         self.checkpointer = checkpointer
         self.event_bus = event_bus or InMemoryEventBus()
         self.settings = settings or get_settings()
+        self.memory_service = MemoryService(session_factory, llm_router)
         self._active_runs: dict[UUID, asyncio.Task[dict[str, Any]]] = {}
         self.approval_gate = ApprovalGate(
             self.event_bus,
@@ -143,6 +148,20 @@ class PlanningService(TaskPersistence):
         user_request: str,
     ) -> PlanningRunInfo:
         """Execute a previously created planning run."""
+        memory_context = ""
+        async with self.session_factory() as session:
+            trip = await TripRepository(session).get(trip_id)
+            user_id = trip.user_id if trip is not None else None
+        if user_id is not None:
+            await self.memory_service.learn_explicit_preferences(
+                user_id,
+                user_request,
+            )
+            memory_context = await self.memory_service.retrieve_context(
+                user_id,
+                user_request,
+                limit=8,
+            )
         initial_state: PlanningState = {
             "trip_id": trip_id,
             "run_id": run_id,
@@ -155,6 +174,7 @@ class PlanningService(TaskPersistence):
             "approval_requests": {},
             "errors": [],
             "event_log": [],
+            "memory_context": memory_context,
         }
         return await self._invoke(run_id, initial_state)
 
@@ -418,9 +438,7 @@ class PlanningService(TaskPersistence):
             plan = state.get("plan")
             plan_empty = plan is None or not getattr(plan, "tasks", [])
             if plan_empty or succeeded_count == 0:
-                serializable_state["errors"] = [
-                    "Planning run executed zero tasks"
-                ]
+                serializable_state["errors"] = ["Planning run executed zero tasks"]
                 await self._save_root_output(
                     run_id,
                     serializable_state,
@@ -473,8 +491,159 @@ class PlanningService(TaskPersistence):
                         serializable_state,
                     )
                     status = AgentRunStatus.SUCCEEDED
+            if status == AgentRunStatus.SUCCEEDED:
+                await self._store_post_plan_memories(run_id, serializable_state)
+            else:
+                await self._store_execution_failure_memory(
+                    run_id,
+                    serializable_state,
+                )
             await self._set_run_status(run_id, status)
         return await self.get_run_status(run_id)
+
+    async def _store_execution_failure_memory(
+        self,
+        run_id: UUID,
+        state: dict[str, Any],
+    ) -> None:
+        """Record only sanitized execution diagnostics for later recovery."""
+        user_id: UUID | None = None
+        trip_id: UUID | None = None
+        failed: list[str] = []
+        try:
+            async with self.session_factory() as session:
+                async with session.begin():
+                    root = await AgentRunRepository(session).get(run_id)
+                    if root is None:
+                        return
+                    trip = await TripRepository(session).get(root.trip_id)
+                    if trip is None:
+                        return
+                    user_id = trip.user_id
+                    trip_id = trip.id
+                    task_states = state.get("task_states", {})
+                    failed = [
+                        str(key)
+                        for key, value in (
+                            task_states.items() if isinstance(task_states, dict) else []
+                        )
+                        if isinstance(value, dict)
+                        and value.get("status")
+                        in {AgentRunStatus.FAILED, AgentRunStatus.SKIPPED}
+                    ]
+            if user_id is not None and trip_id is not None:
+                await self.memory_service.store_memory(
+                    user_id=user_id,
+                    trip_id=trip_id,
+                    memory_type=MemoryType.EXECUTION,
+                    content=(
+                        f"Planning run {run_id} failed; "
+                        f"affected tasks={', '.join(failed[:10]) or 'none'}"
+                    ),
+                    metadata={
+                        "run_id": str(run_id),
+                        "status": "failed",
+                        "failed_tasks": failed[:10],
+                    },
+                )
+        except Exception:
+            logger = structlog.get_logger(__name__)
+            logger.warning(
+                "execution_failure_memory_store_degraded",
+                run_id=str(run_id),
+            )
+
+    async def _store_post_plan_memories(
+        self,
+        run_id: UUID,
+        state: dict[str, Any],
+    ) -> None:
+        """Store trip and execution summaries after a successful plan."""
+        try:
+            memories: list[tuple[MemoryType, str, dict[str, Any]]] = []
+            user_id: UUID | None = None
+            trip_id: UUID | None = None
+            async with self.session_factory() as session:
+                async with session.begin():
+                    root = await AgentRunRepository(session).get(run_id)
+                    if root is None:
+                        return
+                    trip = await TripRepository(session).get(root.trip_id)
+                    if trip is None:
+                        return
+                    user_id = trip.user_id
+                    trip_id = trip.id
+                    requirements = state.get("requirements")
+                    requirement_text = (
+                        requirements.model_dump_json(exclude_none=True)
+                        if requirements is not None
+                        else str(trip.destination)
+                    )
+                    results = state.get("results", {})
+                    itinerary = (
+                        _result_model(results.get("itinerary"), ItineraryPlan)
+                        if isinstance(results, dict)
+                        else None
+                    )
+                    accommodation_names = [
+                        item.title
+                        for day in (itinerary.days if itinerary else [])
+                        for item in day.items
+                        if (
+                            getattr(item.item_type, "value", item.item_type)
+                            == "accommodation"
+                        )
+                    ]
+                    activity_names = [
+                        item.title
+                        for day in (itinerary.days if itinerary else [])
+                        for item in day.items
+                        if (
+                            getattr(item.item_type, "value", item.item_type)
+                            == "activity"
+                        )
+                    ]
+                    summary = (
+                        f"Trip to {trip.destination}: {requirement_text}; "
+                        f"hotel={', '.join(accommodation_names[:3]) or 'none'}; "
+                        f"activities={', '.join(activity_names[:8]) or 'none'}"
+                    )
+                    memories.append(
+                        (
+                            MemoryType.TRIP,
+                            summary,
+                            {
+                            "run_id": str(run_id),
+                            "kind": "plan_summary",
+                            "hotel": accommodation_names[:3],
+                            "activities": activity_names[:8],
+                            },
+                        )
+                    )
+                    memories.append(
+                        (
+                            MemoryType.EXECUTION,
+                            f"Planning run {run_id} completed successfully",
+                            {"run_id": str(run_id), "status": "succeeded"},
+                        )
+                    )
+            if user_id is not None and trip_id is not None:
+                for memory_type, content, metadata in memories:
+                    await self.memory_service.store_memory(
+                        user_id=user_id,
+                        trip_id=trip_id,
+                        memory_type=memory_type,
+                        content=content,
+                        metadata=metadata,
+                    )
+        except Exception as error:
+            logger = structlog.get_logger(__name__)
+            logger.warning(
+                "post_plan_memory_store_degraded",
+                run_id=str(run_id),
+                error_type=type(error).__name__,
+                error=str(error),
+            )
 
     async def _persist_final_version(self, run_id: UUID, state: dict[str, Any]) -> None:
         """Persist the final typed budget, itinerary, and validation snapshot."""
@@ -503,6 +672,8 @@ class PlanningService(TaskPersistence):
                         ),
                     },
                     created_by="system",
+                    source_run_id=run_id,
+                    change_type=VersionChangeType.INITIAL,
                 )
                 if budget:
                     for allocation in budget.allocations:
@@ -566,8 +737,20 @@ class PlanningService(TaskPersistence):
         self,
     ) -> CompiledStateGraph[PlanningState, None, PlanningState, PlanningState]:
         """Create a graph with service-owned persistence hooks."""
-        supervisor = SupervisorAgent(self.llm_router, self.agents)
-        executor = WorkflowExecutor(
+        supervisor = SupervisorAgent(
+            self.llm_router,
+            self.agents,
+            memory_service=self.memory_service,
+        )
+        return build_planning_graph(
+            supervisor,
+            self._build_executor(),
+            self.checkpointer,
+        )
+
+    def _build_executor(self) -> WorkflowExecutor:
+        """Create the shared executor for normal and partial planning runs."""
+        return WorkflowExecutor(
             self.agents,
             self.llm_router,
             self.tool_registry,
@@ -576,7 +759,15 @@ class PlanningService(TaskPersistence):
             persistence=self,
             approval_gate=self.approval_gate,
         )
-        return build_planning_graph(supervisor, executor, self.checkpointer)
+
+    async def execute_replan_tasks(self, state: PlanningState) -> PlanningState:
+        """Run a pre-seeded partial plan through the normal workflow executor."""
+        return await self._build_executor().execute(state)
+
+    @staticmethod
+    def serialize_state(state: PlanningState) -> JsonValue:
+        """Return a checkpoint-safe JSON form for persisted run output."""
+        return _json_value(state)
 
     def _config(self, run_id: UUID) -> RunnableConfig:
         """Return the stable checkpoint thread config for one run."""

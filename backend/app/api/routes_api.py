@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
@@ -12,6 +13,7 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import (
     CurrentUser,
@@ -26,7 +28,9 @@ from app.models.enums import (
     AgentRunStatus,
     ApprovalStatus,
     CollaboratorRole,
+    MemoryType,
     TripStatus,
+    VersionChangeType,
 )
 from app.models.execution import AgentRun
 from app.models.safety import ApprovalRequest
@@ -45,12 +49,25 @@ from app.schemas.api import (
     TripCreateRequest,
     TripPage,
     VersionDetail,
+    VersionDiffResponse,
+    VersionPatchRequest,
 )
+from app.schemas.memory import MemoryRead, MemorySearchItem, MemorySearchRequest
 from app.schemas.trips import TripRead, TripUpdate, TripVersionRead
 from app.schemas.users import (
     UserPreferenceCreate,
     UserPreferenceUpdate,
 )
+from app.services.replanning_service import (
+    ChangeDates,
+    ChangeDestination,
+    ChangePreferences,
+    ExcludePlace,
+    ReduceBudget,
+    ReplaceActivity,
+    WeatherRisk,
+)
+from app.services.version_diff import diff_versions
 
 router = APIRouter(prefix="/api/v1", tags=["api"])
 logger = structlog.get_logger(__name__)
@@ -118,6 +135,97 @@ async def update_preferences(
     return PreferenceResponse.model_validate(preference)
 
 
+@router.get("/me/memories", response_model=list[MemoryRead], tags=["users"])
+async def list_memories(
+    user: CurrentUser,
+    request: Request,
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    memory_type: Annotated[MemoryType | None, Query(alias="type")] = None,
+) -> list[MemoryRead]:
+    """List only memories owned by the authenticated user."""
+    service = getattr(request.app.state, "memory_service", None)
+    if service is None:
+        return []
+    memories = await service.list_memories(
+        user.id,
+        offset=offset,
+        limit=limit,
+        memory_type=memory_type,
+    )
+    return [MemoryRead.model_validate(memory) for memory in memories]
+
+
+@router.delete(
+    "/me/memories/{memory_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["users"],
+)
+async def delete_memory(
+    memory_id: UUID,
+    user: CurrentUser,
+    request: Request,
+) -> None:
+    """Delete a memory only if it belongs to the authenticated user."""
+    service = getattr(request.app.state, "memory_service", None)
+    if service is None:
+        raise HTTPException(status_code=404, detail="Resource not found")
+    deleted = await service.delete(user.id, memory_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Resource not found")
+
+
+@router.post(
+    "/me/memories/search",
+    response_model=list[MemorySearchItem],
+    tags=["users"],
+)
+async def search_memories(
+    payload: MemorySearchRequest,
+    user: CurrentUser,
+    request: Request,
+) -> list[MemorySearchItem]:
+    """Return vector-similar memories owned by the authenticated user."""
+    service = getattr(request.app.state, "memory_service", None)
+    if service is None:
+        return []
+    if payload.types:
+        memories = await service.retrieve_relevant(
+            user.id,
+            payload.query,
+            types=payload.types,
+            limit=payload.limit,
+            min_similarity=payload.min_similarity,
+        )
+        return [
+            MemorySearchItem.model_validate(
+                {
+                    **memory.__dict__,
+                    "metadata": memory.metadata_,
+                    "score": 1.0,
+                }
+            )
+            for memory in memories
+        ]
+    matches = await service.search(
+        user.id,
+        payload.query,
+        limit=payload.limit,
+        memory_type=payload.memory_type,
+        min_similarity=payload.min_similarity,
+    )
+    return [
+        MemorySearchItem.model_validate(
+            {
+                **memory.__dict__,
+                "metadata": memory.metadata_,
+                "score": score,
+            }
+        )
+        for memory, score in matches
+    ]
+
+
 @router.post(
     "/trips",
     response_model=TripRead,
@@ -150,9 +258,7 @@ async def list_trips(
     session: SessionDep,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
-    trip_status: Annotated[
-        TripStatus | None, Query(alias="status")
-    ] = None,
+    trip_status: Annotated[TripStatus | None, Query(alias="status")] = None,
 ) -> TripPage:
     """List owned and collaborated trips with stable pagination."""
     filters = [or_(Trip.user_id == user.id, TripCollaborator.user_id == user.id)]
@@ -255,8 +361,7 @@ async def start_plan(
         "currency": access.trip.currency,
     }
     user_request = (
-        f"{payload.user_request}\n\n"
-        f"Structured trip context: {json.dumps(trip_context)}"
+        f"{payload.user_request}\n\nStructured trip context: {json.dumps(trip_context)}"
     )
     try:
         run_id = await service.create_planning_run(access.trip.id, user_request)
@@ -360,6 +465,82 @@ async def cancel_run(
     await request.app.state.planning_service.cancel_run(run_access[0].id)
 
 
+ReplanRequest = (
+    ReduceBudget
+    | ChangeDates
+    | ChangeDestination
+    | ReplaceActivity
+    | ExcludePlace
+    | ChangePreferences
+    | WeatherRisk
+)
+
+
+@router.post("/trips/{trip_id}/replan/preview", tags=["replanning"])
+async def preview_replan(
+    trip_id: UUID,
+    payload: ReplanRequest,
+    access: AccessDep,
+    request: Request,
+) -> dict[str, object]:
+    """Analyze a replan without creating a run or version."""
+    require_editor(access)
+    service = request.app.state.replanning_service
+    try:
+        impact = await service.preview(trip_id, payload)
+    except LookupError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    dumped: dict[str, object] = impact.model_dump(mode="json")
+    return dumped
+
+
+@router.post("/trips/{trip_id}/replan", status_code=202, tags=["replanning"])
+async def start_replan(
+    trip_id: UUID,
+    payload: ReplanRequest,
+    access: AccessDep,
+    request: Request,
+) -> dict[str, object]:
+    """Create a background partial replan and stream it over existing events."""
+    require_editor(access)
+    service = request.app.state.replanning_service
+    try:
+        run_id, impact = await service.create_replan_run(trip_id, payload)
+    except LookupError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    tasks = request.app.state.background_tasks
+
+    async def execute() -> None:
+        try:
+            await service.execute_replan(run_id, trip_id, payload, impact)
+        finally:
+            tasks.pop(run_id, None)
+
+    tasks[run_id] = asyncio.create_task(execute(), name=f"replan-{run_id}")
+    return {
+        "run_id": run_id,
+        "trip_id": trip_id,
+        "status": "running",
+        "impact": impact.model_dump(mode="json"),
+    }
+
+
+@router.post("/trips/{trip_id}/weather-check", tags=["replanning"])
+async def weather_check_replan(
+    trip_id: UUID,
+    access: AccessDep,
+    request: Request,
+) -> dict[str, object]:
+    """Propose a weather replan without applying it."""
+    require_editor(access)
+    result: dict[
+        str, object
+    ] = await request.app.state.replanning_service.weather_check(trip_id)
+    return result
+
+
 @router.get(
     "/trips/{trip_id}/versions", response_model=list[TripVersionRead], tags=["results"]
 )
@@ -400,6 +581,178 @@ async def get_version(
         itinerary=version.itinerary,
         budget=snapshot.get("budget", {}),
         validation=snapshot.get("validation", {}),
+    )
+
+
+@router.get(
+    "/trips/{trip_id}/versions/{a}/diff/{b}",
+    response_model=VersionDiffResponse,
+    tags=["results"],
+)
+@router.get(
+    "/trips/{trip_id}/diff/{a}/{b}",
+    response_model=VersionDiffResponse,
+    deprecated=True,
+    tags=["results"],
+)
+async def diff_trip_versions(
+    a: int,
+    b: int,
+    access: AccessDep,
+    session: SessionDep,
+) -> VersionDiffResponse:
+    """Compare two immutable snapshots without modifying planning state."""
+    rows = await session.scalars(
+        select(TripVersion).where(
+            TripVersion.trip_id == access.trip.id,
+            TripVersion.version_number.in_([a, b]),
+        )
+    )
+    versions = {row.version_number: row for row in rows}
+    if a not in versions or b not in versions:
+        raise HTTPException(status_code=404, detail="Resource not found")
+    from_version = versions[a]
+    to_version = versions[b]
+    return VersionDiffResponse.model_validate(
+        diff_versions(
+            a,
+            b,
+            from_version.itinerary,
+            to_version.itinerary,
+            from_version.budget_snapshot,
+            to_version.budget_snapshot,
+        )
+    )
+
+
+@router.post(
+    "/trips/{trip_id}/versions/{version_number}/restore",
+    response_model=TripVersionRead,
+    status_code=201,
+    tags=["results"],
+)
+async def restore_trip_version(
+    version_number: int,
+    access: AccessDep,
+    user: CurrentUser,
+    session: SessionDep,
+) -> TripVersionRead:
+    """Restore a snapshot by creating a new immutable version."""
+    require_editor(access)
+    source = await session.scalar(
+        select(TripVersion).where(
+            TripVersion.trip_id == access.trip.id,
+            TripVersion.version_number == version_number,
+        )
+    )
+    if source is None:
+        raise HTTPException(status_code=404, detail="Resource not found")
+    from app.db.repositories.versions import TripVersionRepository
+
+    restored = await TripVersionRepository(session).create_next_version(
+        access.trip.id,
+        itinerary=deepcopy(source.itinerary),
+        budget_snapshot=deepcopy(source.budget_snapshot),
+        change_reason=f"Restored from version {source.version_number}",
+        created_by=user.email,
+        parent_version_id=source.id,
+        source_run_id=None,
+        change_type=VersionChangeType.RESTORE,
+        change_summary={"source_version": source.version_number},
+    )
+    await session.commit()
+    await session.refresh(restored)
+    return TripVersionRead.model_validate(restored)
+
+
+@router.patch(
+    "/trips/{trip_id}/versions/{version_number}",
+    response_model=TripVersionRead,
+    tags=["results"],
+)
+async def patch_trip_version(
+    version_number: int,
+    payload: VersionPatchRequest,
+    access: AccessDep,
+    session: SessionDep,
+) -> TripVersionRead:
+    """Patch only the mutable label/note metadata on a version."""
+    require_editor(access)
+    return await _patch_version_fields(
+        version_number,
+        payload.model_dump(exclude_unset=True),
+        access,
+        session,
+    )
+
+
+async def _patch_version_fields(
+    version_number: int,
+    values: dict[str, object],
+    access: TripAccess,
+    session: AsyncSession,
+) -> TripVersionRead:
+    """Apply mutable metadata fields without changing the saved snapshot."""
+    version = await session.scalar(
+        select(TripVersion).where(
+            TripVersion.trip_id == access.trip.id,
+            TripVersion.version_number == version_number,
+        )
+    )
+    if version is None:
+        raise HTTPException(status_code=404, detail="Resource not found")
+    for key, value in values.items():
+        setattr(version, key, value)
+    await session.commit()
+    await session.refresh(version)
+    return TripVersionRead.model_validate(version)
+
+
+@router.patch(
+    "/trips/{trip_id}/versions/{version_number}/label",
+    response_model=TripVersionRead,
+    deprecated=True,
+    tags=["results"],
+)
+async def patch_trip_version_label(
+    version_number: int,
+    payload: VersionPatchRequest,
+    access: AccessDep,
+    session: SessionDep,
+) -> TripVersionRead:
+    """Keep the former label endpoint as a deprecated alias."""
+    require_editor(access)
+    if "label" not in payload.model_fields_set:
+        raise HTTPException(status_code=422, detail="label is required")
+    return await _patch_version_fields(
+        version_number,
+        {"label": payload.label},
+        access,
+        session,
+    )
+
+
+@router.patch(
+    "/trips/{trip_id}/versions/{version_number}/note",
+    response_model=TripVersionRead,
+    deprecated=True,
+    tags=["results"],
+)
+async def patch_trip_version_note(
+    version_number: int,
+    payload: VersionPatchRequest,
+    access: AccessDep,
+    session: SessionDep,
+) -> TripVersionRead:
+    """Keep the former note endpoint as a deprecated alias."""
+    require_editor(access)
+    if "note" not in payload.model_fields_set:
+        raise HTTPException(status_code=422, detail="note is required")
+    return await _patch_version_fields(
+        version_number,
+        {"note": payload.note},
+        access,
+        session,
     )
 
 
