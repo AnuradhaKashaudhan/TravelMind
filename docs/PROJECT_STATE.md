@@ -18,6 +18,9 @@ current re-audit of Phases 1–6.
   pre-seeded; versions remain immutable and restore creates a new version.
 - The Phase 8 demo exercises registration, planning, memory retrieval,
   reduce-budget replanning, activity replacement, diffs, and restore.
+- Phase 9 frontend implementation is in progress. The Next.js App Router
+  scaffold, generated OpenAPI types, auth/API layer, trip workspace screens,
+  unit tests, and Playwright journey are being added in `frontend/`.
 
 ## 1. Project tree
 

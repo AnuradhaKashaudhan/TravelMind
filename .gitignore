@@ -17,6 +17,8 @@ venv/
 node_modules/
 .next/
 out/
+*.tsbuildinfo
+frontend/test-results/
 
 # Editors and operating systems
 .vscode/

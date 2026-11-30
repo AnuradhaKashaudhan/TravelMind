@@ -1,8 +1,8 @@
 # TravelMind
 
 TravelMind is an autonomous multi-agent AI travel-planning platform. This
-repository is being built in ten phases. Phase 7 is complete and merged. Phase 8
-memory, partial replanning, and itinerary versioning is in progress.
+repository is being built in ten phases. Phases 1–8 are complete. Phase 9
+frontend implementation is in progress.
 
 ## Architecture
 
@@ -165,5 +165,5 @@ booking or payment actions.
 - [x] Phase 6 — Planning workflows
 - [x] Phase 7 — API capabilities
 - [x] Phase 8 — Memory (pgvector), partial replanning, itinerary versioning
-- [ ] Phase 9 — Frontend
+- [ ] Phase 9 — Frontend (Next.js)
 - [ ] Phase 10 — Testing, evaluation, security hardening, deployment, docs

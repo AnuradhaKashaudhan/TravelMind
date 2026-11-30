@@ -14,6 +14,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agents.itinerary import preserve_replaced_activity
 from app.agents.registry import build_default_agent_registry
 from app.core.config import Settings
 from app.db.session import get_db
@@ -34,6 +35,7 @@ from app.orchestration.events import EventType, InMemoryEventBus
 from app.schemas.agent_io import (
     AgentResult,
     BudgetReport,
+    ItineraryItemPlan,
     ItineraryPlan,
     SupervisorPlan,
     TaskSpec,
@@ -88,6 +90,107 @@ def test_replace_activity_impact_reruns_activity_itinerary_budget_validation() -
     assert impact.rerun == ["activity", "budget", "itinerary", "validation"]
     assert "destination" in impact.reused
     assert "transport" in impact.reused
+
+
+def test_replace_activity_preserves_untouched_days_and_unrelated_items() -> None:
+    original = ItineraryPlan.model_validate(
+        {
+            "days": [
+                {
+                    "day_number": 1,
+                    "date": "2027-01-01",
+                    "items": [
+                        {
+                            "id": "00000000-0000-0000-0000-000000000001",
+                            "item_type": "activity",
+                            "title": "Old Activity",
+                            "start_time": "10:00:00",
+                            "end_time": "11:00:00",
+                            "metadata": {"duration_minutes": 60},
+                        },
+                        {
+                            "id": "00000000-0000-0000-0000-000000000002",
+                            "item_type": "activity",
+                            "title": "Unrelated Activity",
+                            "start_time": "11:15:00",
+                            "end_time": "12:15:00",
+                            "place_id": "00000000-0000-0000-0000-000000000012",
+                        },
+                        {
+                            "id": "00000000-0000-0000-0000-000000000003",
+                            "item_type": "activity",
+                            "title": "Later Activity",
+                            "start_time": "12:30:00",
+                            "end_time": "13:30:00",
+                        },
+                    ],
+                },
+                {
+                    "day_number": 2,
+                    "date": "2027-01-02",
+                    "items": [
+                        {
+                            "id": "00000000-0000-0000-0000-000000000004",
+                            "item_type": "activity",
+                            "title": "Day Two Activity",
+                            "start_time": "10:00:00",
+                            "end_time": "11:00:00",
+                        }
+                    ],
+                },
+                {
+                    "day_number": 3,
+                    "date": "2027-01-03",
+                    "items": [
+                        {
+                            "id": "00000000-0000-0000-0000-000000000005",
+                            "item_type": "activity",
+                            "title": "Day Three Activity",
+                            "start_time": "10:00:00",
+                            "end_time": "11:00:00",
+                        }
+                    ],
+                },
+            ]
+        }
+    )
+    replacement = ItineraryItemPlan(
+        item_type="activity",
+        title="Replacement Activity",
+        start_time="09:00",
+        end_time="10:30",
+        estimated_cost=Decimal("25.00"),
+        verified=True,
+        metadata={"duration_minutes": 90},
+    )
+    regenerated = ItineraryPlan(
+        days=[
+            original.days[0].model_copy(update={"items": [replacement]}),
+            original.days[1].model_copy(update={"items": []}),
+            original.days[2].model_copy(update={"items": []}),
+        ]
+    )
+
+    updated = preserve_replaced_activity(
+        original,
+        regenerated,
+        [replacement],
+        remove_title="Old Activity",
+        replacement="Replacement Activity",
+    )
+
+    assert updated.days[1:] == original.days[1:]
+    first_day = updated.days[0]
+    assert [item.title for item in first_day.items] == [
+        "Replacement Activity",
+        "Unrelated Activity",
+        "Later Activity",
+    ]
+    assert first_day.items[0].id == original.days[0].items[0].id
+    assert first_day.items[0].estimated_cost == Decimal("25.00")
+    assert str(first_day.items[1].place_id) == "00000000-0000-0000-0000-000000000012"
+    assert first_day.items[1].start_time.isoformat() == "11:30:00"
+    assert first_day.items[2].start_time.isoformat() == "12:30:00"
 
 
 _TASK_DEPENDENCIES = {
@@ -514,6 +617,17 @@ async def test_reduce_budget_api_runs_only_affected_tasks_and_preserves_days(
         if event.event_type == EventType.TASK_STARTED
     }
     assert started == {"budget", "itinerary", "validation"}
+    for task_key in started:
+        assert sum(
+            event.event_type == EventType.TASK_STARTED
+            and event.task_key == task_key
+            for event in events.events
+        ) == 1
+        assert sum(
+            event.event_type == EventType.TASK_SUCCEEDED
+            and event.task_key == task_key
+            for event in events.events
+        ) == 1
     assert any(
         event.event_type == EventType.REPLAN_IMPACT_COMPUTED
         and event.payload["rerun"] == ["budget", "itinerary", "validation"]
@@ -613,6 +727,7 @@ async def test_demo_replan_payloads_work_through_api_for_planned_trip(
         "validation",
     ]
     assert replace_preview.json()["reused"]
+    assert replace_preview.json()["affected_days"] == [1]
 
     replaced = await client.post(
         f"/api/v1/trips/{trip_id}/replan",

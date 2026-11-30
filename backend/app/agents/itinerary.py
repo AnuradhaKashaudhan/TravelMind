@@ -264,6 +264,124 @@ def _with_recomputed_summary(day: ItineraryDayPlan) -> ItineraryDayPlan:
     )
 
 
+def preserve_replaced_activity(
+    original: ItineraryPlan,
+    regenerated: ItineraryPlan,
+    candidates: list[ItineraryItemPlan],
+    *,
+    remove_title: str,
+    replacement: str,
+) -> ItineraryPlan:
+    """Replace one grounded activity while preserving every unrelated day/item."""
+    candidate = next(
+        (
+            item
+            for item in candidates
+            if item.item_type == ItineraryItemType.ACTIVITY
+            and item.title.casefold() == replacement.casefold()
+            and item.verified
+        ),
+        None,
+    )
+    if candidate is None:
+        raise ValueError(f"Replacement activity is not grounded: {replacement}")
+
+    scheduled_candidate = next(
+        (
+            item
+            for day in regenerated.days
+            for item in day.items
+            if item.title.casefold() == replacement.casefold()
+        ),
+        None,
+    )
+    updated_days: list[ItineraryDayPlan] = []
+    replaced = False
+    for day in original.days:
+        target_index = next(
+            (
+                index
+                for index, item in enumerate(day.items)
+                if item.title.casefold() == remove_title.casefold()
+            ),
+            None,
+        )
+        if target_index is None or replaced:
+            updated_days.append(day)
+            continue
+
+        target = day.items[target_index]
+        start_time = target.start_time or (
+            scheduled_candidate.start_time if scheduled_candidate else None
+        )
+        duration = candidate.metadata.get("duration_minutes")
+        if not isinstance(duration, int) or duration <= 0:
+            if target.start_time is not None and target.end_time is not None:
+                duration = max(
+                    1,
+                    (
+                        datetime.combine(day.date, target.end_time)
+                        - datetime.combine(day.date, target.start_time)
+                    ).seconds
+                    // 60,
+                )
+            else:
+                duration = 90
+        end_datetime = (
+            datetime.combine(day.date, start_time) + timedelta(minutes=duration)
+            if start_time is not None
+            else None
+        )
+        if end_datetime is not None and end_datetime.date() != day.date:
+            raise ValueError("Replacement activity exceeds the day window")
+        end_time = end_datetime.time() if end_datetime is not None else None
+        replacement_item = candidate.model_copy(
+            update={
+                "id": target.id,
+                "start_time": start_time,
+                "end_time": end_time,
+            }
+        )
+        updated_items = list(day.items)
+        updated_items[target_index] = replacement_item
+
+        previous_end = end_time
+        for index in range(target_index + 1, len(updated_items)):
+            item = updated_items[index]
+            if previous_end is not None and item.start_time is not None:
+                previous_start = datetime.combine(day.date, item.start_time)
+                earliest_start = datetime.combine(day.date, previous_end)
+                if previous_start < earliest_start:
+                    shift = earliest_start - previous_start
+                    shifted_start = previous_start + shift
+                    if shifted_start.date() != day.date:
+                        raise ValueError("Replacement activity exceeds the day window")
+                    shifted_end = (
+                        datetime.combine(day.date, item.end_time) + shift
+                        if item.end_time is not None
+                        else None
+                    )
+                    if shifted_end is not None and shifted_end.date() != day.date:
+                        raise ValueError("Replacement activity exceeds the day window")
+                    item = item.model_copy(
+                        update={
+                            "start_time": shifted_start.time(),
+                            "end_time": shifted_end.time() if shifted_end else None,
+                        }
+                    )
+                    updated_items[index] = item
+            previous_end = item.end_time or previous_end
+
+        updated_days.append(
+            _with_recomputed_summary(day.model_copy(update={"items": updated_items}))
+        )
+        replaced = True
+
+    if not replaced:
+        raise ValueError(f"Activity not found in itinerary: {remove_title}")
+    return ItineraryPlan(days=updated_days)
+
+
 class ItineraryGenerationAgent(ResearchAgent[ItineraryPlan]):
     """Generate an itinerary using deterministic scheduling and typed evidence."""
 
@@ -347,6 +465,19 @@ class ItineraryGenerationAgent(ResearchAgent[ItineraryPlan]):
             include_unverified=bool(context.task.inputs.get("include_unverified")),
         )
         plan = _add_logistics(plan, context)
+        replacement = context.task.inputs.get("replace_activity")
+        previous_itinerary = context.task.inputs.get("previous_itinerary")
+        if isinstance(replacement, dict) and isinstance(previous_itinerary, dict):
+            remove_title = replacement.get("remove_title")
+            replacement_title = replacement.get("replacement")
+            if isinstance(remove_title, str) and isinstance(replacement_title, str):
+                plan = preserve_replaced_activity(
+                    ItineraryPlan.model_validate(previous_itinerary),
+                    plan,
+                    activities,
+                    remove_title=remove_title,
+                    replacement=replacement_title,
+                )
         return AgentResult(
             agent_name=self.name,
             status=AgentRunStatus.SUCCEEDED,

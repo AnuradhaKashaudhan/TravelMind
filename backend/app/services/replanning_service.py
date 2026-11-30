@@ -152,6 +152,7 @@ class ReplanRunInfo(BaseModel):
 def analyze_impact(
     change: ReplanChange,
     original_plan: SupervisorPlan | None = None,
+    current_itinerary: dict[str, Any] | None = None,
 ) -> ReplanImpact:
     """Map a typed change to the minimal deterministic task set."""
     roots: set[str]
@@ -218,10 +219,28 @@ def analyze_impact(
 
     rerun = sorted(roots)
     reused = sorted(NINE_TASKS - roots)
+    affected_days: set[int] = set()
+    if current_itinerary is not None:
+        for day in current_itinerary.get("days", []):
+            if not isinstance(day, dict):
+                continue
+            for item in day.get("items", []) or []:
+                if not isinstance(item, dict):
+                    continue
+                if isinstance(change, ReplaceActivity) and (
+                    str(item.get("id")) == change.item_id
+                    or item.get("title") == change.item_id
+                ):
+                    affected_days.add(int(day["day_number"]))
+                elif isinstance(change, ExcludePlace) and str(
+                    item.get("place_id")
+                ) == change.place_id:
+                    affected_days.add(int(day["day_number"]))
     return ReplanImpact(
         rerun=rerun,
         reused=reused,
         affected_roots=sorted(roots),
+        affected_days=sorted(affected_days),
     )
 
 
@@ -247,7 +266,10 @@ class ReplanningService:
             if trip is None:
                 raise LookupError("Trip not found")
             plan = await self._latest_plan(session, trip_id)
-        return analyze_impact(change, plan)
+            version = await self._latest_version(session, trip_id)
+        if version is None:
+            raise LookupError("No trip version to replan")
+        return analyze_impact(change, plan, version.itinerary)
 
     async def create_replan_run(
         self,
@@ -263,7 +285,10 @@ class ReplanningService:
                 if trip is None:
                     raise LookupError("Trip not found")
                 plan = await self._latest_plan(session, trip_id)
-                impact = analyze_impact(change, plan)
+                version = await self._latest_version(session, trip_id)
+                if version is None:
+                    raise LookupError("No trip version to replan")
+                impact = analyze_impact(change, plan, version.itinerary)
                 active = await session.scalar(
                     select(AgentRun.id).where(
                         AgentRun.trip_id == trip_id,
@@ -466,6 +491,15 @@ class ReplanningService:
                         "remove_title": replacement_target,
                         "replacement": change.replacement,
                     }
+                if (
+                    isinstance(change, ReplaceActivity)
+                    and task.task_key == "itinerary"
+                ):
+                    task_inputs["replace_activity"] = {
+                        "remove_title": replacement_target,
+                        "replacement": change.replacement,
+                    }
+                    task_inputs["previous_itinerary"] = previous_itinerary
                 if isinstance(change, ExcludePlace) and task.agent_name == "activity":
                     task_inputs["exclude_place_id"] = change.place_id
                 changed_tasks.append(task.model_copy(update={"inputs": task_inputs}))
@@ -567,15 +601,6 @@ class ReplanningService:
                         "final_version_id": str(restored.id),
                         "interrupted": False,
                     }
-            for task_name in impact.rerun:
-                await self.event_bus.publish(
-                    WorkflowEvent(
-                        event_type=EventType.TASK_SUCCEEDED,
-                        trip_id=trip_id,
-                        run_id=run_id,
-                        task_key=task_name,
-                    )
-                )
             await self.event_bus.publish(
                 WorkflowEvent(
                     event_type=EventType.REPLAN_COMPLETED,
@@ -656,6 +681,19 @@ class ReplanningService:
         ):
             raise LookupError("Original planning graph is unavailable")
         return SupervisorPlan.model_validate(saved_state["plan"])
+
+    async def _latest_version(
+        self,
+        session: AsyncSession,
+        trip_id: UUID,
+    ) -> TripVersion | None:
+        """Return the newest immutable itinerary snapshot for a trip."""
+        return await session.scalar(
+            select(TripVersion)
+            .where(TripVersion.trip_id == trip_id)
+            .order_by(TripVersion.version_number.desc())
+            .limit(1)
+        )
 
     async def weather_check(self, trip_id: UUID) -> dict[str, Any]:
         """Return a proposed weather replan without applying it."""

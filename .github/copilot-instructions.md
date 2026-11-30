@@ -6,8 +6,8 @@ TravelMind is an async-first travel-planning platform. The backend uses FastAPI,
 Pydantic v2, SQLAlchemy 2.0 async, PostgreSQL with pgvector, and Redis. LangGraph
 orchestration is implemented in Phase 4; specialist agents are added in Phase 5.
 Gemini and OpenAI-compatible model integrations are planned for Phase 3. The
-Next.js/React/TypeScript/Tailwind frontend is scaffolded in Phase 9. Docker Compose
-provides local infrastructure.
+Next.js/React/TypeScript/Tailwind frontend is implemented in Phase 9. Docker
+Compose provides local infrastructure.
 
 ## Folder responsibilities
 
@@ -26,7 +26,7 @@ provides local infrastructure.
 - `backend/app/db/`: database base, engine, and session lifecycle.
 - `backend/tests/`: automated backend tests.
 - `backend/alembic/`: versioned database migrations.
-- `frontend/`: future Next.js frontend.
+- `frontend/`: Next.js App Router application, generated API types, UI, and E2E tests.
 
 ## Coding standards
 
@@ -149,3 +149,24 @@ provides local infrastructure.
 - Replan diffs and money deltas use Decimal and pure deterministic functions.
 - Weather checks only propose replans; applying one requires an explicit API
   call. Booking and payment actions remain approval-gated.
+
+## Phase 9 frontend conventions
+
+- Keep frontend API contracts generated from `frontend/openapi.json`; run
+  `npm run gen:api` after backend API changes and commit the regenerated types.
+- Keep access tokens in memory, refresh tokens in `sessionStorage`, and never
+  log tokens or place them in persistent browser storage.
+- Validate user-facing form input with Zod, render API/user text as plain text,
+  and preserve central API error and request-ID handling.
+- Use TanStack Query for server state, generated API types, and one WebSocket
+  subscription per active planning run. De-duplicate events by sequence and
+  fall back to run polling when the connection is unavailable.
+- Keep booking/payment decisions behind explicit confirmation. Hide edit,
+  replan, and approval controls from viewers.
+- Use OpenStreetMap tiles only for maps, preserve attribution, and avoid routing
+  requests or other third-party calls from the frontend.
+- Keep money values as decimal strings for calculations; use decimal-safe
+  formatting and avoid floating-point business logic.
+- Add focused Vitest/Testing Library coverage for UI behavior and Playwright
+  coverage for user journeys; save E2E evidence in
+  `frontend/e2e-screenshots/`.

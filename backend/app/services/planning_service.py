@@ -915,6 +915,15 @@ def _task_state_from_json(value: dict[str, Any]) -> TaskExecutionState:
     attempts = value.get("attempts")
     if isinstance(attempts, int):
         restored["attempts"] = attempts
+    duration_ms = value.get("duration_ms")
+    if isinstance(duration_ms, int):
+        restored["duration_ms"] = duration_ms
+    token_usage = value.get("token_usage")
+    if isinstance(token_usage, dict) and all(
+        isinstance(amount, (int, float)) and not isinstance(amount, bool)
+        for amount in token_usage.values()
+    ):
+        restored["token_usage"] = token_usage
     for timestamp_key in ("started_at", "finished_at"):
         timestamp = value.get(timestamp_key)
         if isinstance(timestamp, str):
