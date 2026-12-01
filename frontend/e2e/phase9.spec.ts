@@ -245,10 +245,10 @@ test("full fake-provider trip planning and version lifecycle", async ({ page, co
     const unplannedTabs = [
       { name: "overview", path: `/trips/${unplannedTripId}`, ready: () => page.getByRole("heading", { name: "Ready when you are" }) },
       { name: "live", path: `/trips/${unplannedTripId}/live`, ready: () => page.getByRole("heading", { name: "No active run selected" }) },
-      { name: "itinerary", path: `/trips/${unplannedTripId}/itinerary`, ready: () => page.getByText("No itinerary yet. Start planning from the trip overview.") },
+      { name: "itinerary", path: `/trips/${unplannedTripId}/itinerary`, ready: () => page.getByText("No itinerary yet. Start planning from the trip overview.")},
       { name: "map", path: `/trips/${unplannedTripId}/map`, ready: () => page.getByText("Plan this trip to see its map.") },
       { name: "budget", path: `/trips/${unplannedTripId}/budget`, ready: () => page.getByText("Plan this trip to see a budget.") },
-      { name: "versions", path: `/trips/${unplannedTripId}/versions`, ready: () => page.getByText("Versions appear after the first plan is completed.") },
+      { name: "versions", path: `/trips/${unplannedTripId}/versions`, ready: () => page.getByText("Versions appear after the first plan is completed.")},
       { name: "approvals", path: `/trips/${unplannedTripId}/approvals`, ready: () => page.getByText("No pending approvals") },
       { name: "share", path: `/trips/${unplannedTripId}/share`, ready: () => page.getByRole("heading", { name: "Collaborators" }) },
     ];

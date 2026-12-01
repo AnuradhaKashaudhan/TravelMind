@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
-from pydantic import BaseModel, Field, SecretStr
+import structlog
+from pydantic import BaseModel, Field, SecretStr, ValidationError
 
 from app.core.config import get_settings
 from app.core.exceptions import ToolError
@@ -16,6 +17,8 @@ from app.tools.schemas import (
     GeocodeOutput,
     ReverseGeocodeInput,
 )
+
+logger = structlog.get_logger(__name__)
 
 
 class _GoogleLatLng(BaseModel):
@@ -77,14 +80,32 @@ class _GoogleGeocodeTool(Tool[Any, GeocodeOutput]):
 
     def _first_result(self, response_data: object) -> _GoogleGeocodeResult:
         """Validate the response and require a first geocoding result."""
-        response = _GoogleGeocodeResponse.model_validate(response_data)
-        if response.status != "OK" or not response.results:
+        try:
+            response = _GoogleGeocodeResponse.model_validate(response_data)
+        except ValidationError as error:
+            raise ToolError("Google Geocoding returned an invalid response") from error
+        logger.info(
+            "geocoding_response",
+            status=response.status,
+            error_message=response.error_message,
+        )
+        if response.status == "ZERO_RESULTS":
+            raise ToolError("Google Geocoding returned no results (ZERO_RESULTS)")
+        if response.status == "REQUEST_DENIED":
             detail = response.error_message or "API not enabled or key restricted"
-            if response.status == "REQUEST_DENIED":
-                raise ToolError(
-                    "Google Geocoding API: API not enabled or key restricted"
-                )
+            raise ToolError(
+                f"Google Geocoding request denied (REQUEST_DENIED): {detail}"
+            )
+        if response.status == "OVER_QUERY_LIMIT":
+            detail = response.error_message or "request quota exceeded"
+            raise ToolError(
+                f"Google Geocoding quota exceeded (OVER_QUERY_LIMIT): {detail}"
+            )
+        if response.status != "OK":
+            detail = response.error_message or "provider returned no details"
             raise ToolError(f"Google Geocoding failed ({response.status}): {detail}")
+        if not response.results:
+            raise ToolError("Google Geocoding returned no results (OK)")
         return response.results[0]
 
 
@@ -102,10 +123,12 @@ class GeocodeTool(_GoogleGeocodeTool):
             "https://maps.googleapis.com/maps/api/geocode/json",
             params=params,
         )
-        if response.status_code == 403:
-            raise ToolError("Google Geocoding API: API not enabled or key restricted")
-        response.raise_for_status()
-        return self._normalize(self._first_result(response.json()))
+        if response.status_code == 429 or response.status_code >= 500:
+            _raise_safe_http_error(response.status_code)
+        result = self._first_result(response.json())
+        if not response.is_success:
+            _raise_safe_http_error(response.status_code)
+        return self._normalize(result)
 
 
 class ReverseGeocodeTool(_GoogleGeocodeTool):
@@ -124,10 +147,21 @@ class ReverseGeocodeTool(_GoogleGeocodeTool):
             "https://maps.googleapis.com/maps/api/geocode/json",
             params=params,
         )
-        if response.status_code == 403:
-            raise ToolError("Google Geocoding API: API not enabled or key restricted")
-        response.raise_for_status()
-        return self._normalize(self._first_result(response.json()))
+        if response.status_code == 429 or response.status_code >= 500:
+            _raise_safe_http_error(response.status_code)
+        result = self._first_result(response.json())
+        if not response.is_success:
+            _raise_safe_http_error(response.status_code)
+        return self._normalize(result)
+
+
+def _raise_safe_http_error(status_code: int) -> None:
+    """Preserve transient status handling without retaining a credential URL."""
+    request = httpx.Request(
+        "GET", "https://maps.googleapis.com/maps/api/geocode/json"
+    )
+    response = httpx.Response(status_code, request=request)
+    response.raise_for_status()
 
 
 class GeocodingTools:

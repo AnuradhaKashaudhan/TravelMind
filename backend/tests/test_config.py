@@ -6,6 +6,25 @@ from pydantic import ValidationError
 from app.core.config import Settings
 
 
+def test_default_provider_models_are_live_compatible(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default Gemini models use supported content and 768-dimension embedding."""
+    for name in (
+        "GEMINI_MODEL",
+        "GEMINI_EMBEDDING_MODEL",
+        "USE_FAKE_PROVIDERS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.gemini_model == "gemini-3.8-flash"
+    assert settings.gemini_embedding_model == "gemini-embedding-001"
+    assert settings.embedding_dimensions == 768
+    assert settings.use_fake_providers is False
+
+
 def test_settings_coerce_numeric_and_boolean_environment_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -11,10 +11,11 @@ import httpx
 import pytest
 from pydantic import SecretStr
 from redis.asyncio import Redis
+from structlog.testing import capture_logs
 
 import app.tools.base as tool_base
 from app.core.cache import RedisCache
-from app.core.exceptions import ExternalServiceError
+from app.core.exceptions import ExternalServiceError, ToolError
 from app.core.resilience import AsyncRateLimiter, CircuitBreaker
 from app.tools.base import Tool
 from app.tools.geocoding import GeocodeTool, ReverseGeocodeTool
@@ -213,6 +214,45 @@ async def test_geocode_and_distance_matrix_errors_are_explicit(
         await geocode.run({"address": "Manali"})
     with pytest.raises(ExternalServiceError, match="temporarily unavailable"):
         await matrix.run({"origins": ["Manali"], "destinations": ["Kullu"]})
+    await client.aclose()
+
+
+@pytest.mark.parametrize(
+    ("fixture_name", "status"),
+    [
+        ("geocode_zero_results.json", "ZERO_RESULTS"),
+        ("geocode_request_denied.json", "REQUEST_DENIED"),
+        ("geocode_over_query_limit.json", "OVER_QUERY_LIMIT"),
+    ],
+)
+async def test_geocode_google_statuses_are_logged_and_distinguished(
+    monkeypatch: pytest.MonkeyPatch,
+    fixture_name: str,
+    status: str,
+) -> None:
+    """Recorded Google response statuses produce explicit safe diagnostics."""
+    _install_memory_cache(monkeypatch)
+    fixture = _fixture(fixture_name)
+    assert isinstance(fixture, dict)
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=fixture)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    maps = GoogleMapsClient(SecretStr("test-key"), http_client=client)
+    tool = GeocodeTool(maps=maps)
+    tool.retries = 0
+
+    with capture_logs() as records:
+        with pytest.raises(ToolError, match=status):
+            await tool.run({"address": "Manali"})
+
+    assert any(
+        record.get("event") == "geocoding_response"
+        and record.get("status") == status
+        and record.get("error_message") == fixture.get("error_message")
+        for record in records
+    )
     await client.aclose()
 
 

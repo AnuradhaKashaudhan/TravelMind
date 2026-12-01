@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     llm_provider: str = "gemini"
     fallback_llm_provider: str | None = None
-    gemini_model: str = "gemini-2.0-flash"
+    gemini_model: str = "gemini-3.8-flash"
     openai_base_url: str | None = None
     openai_api_key: SecretStr | None = None
     openai_model: str = "gpt-4o-mini"

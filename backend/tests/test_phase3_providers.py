@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 from pydantic import SecretStr
 
+from app.core.exceptions import ExternalServiceError
 from app.llm.providers.gemini import GeminiClient
 from app.llm.providers.openai_compatible import OpenAICompatibleClient
 
@@ -133,4 +135,26 @@ async def test_gemini_generation_json_mode_and_embedding() -> None:
     assert response.usage.prompt_tokens == 4
     vectors = await client.embed(["hello"])
     assert len(vectors[0]) == 768
+    await http.aclose()
+
+
+async def test_gemini_404_names_missing_model_and_setting() -> None:
+    """A missing Gemini generation model points to its configuration setting."""
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": {"message": "not found"}})
+
+    http = httpx.AsyncClient(
+        base_url="https://generativelanguage.googleapis.com/v1beta",
+        transport=httpx.MockTransport(handler),
+    )
+    client = GeminiClient(
+        SecretStr("test-key"),
+        model="missing-model",
+        http_client=http,
+    )
+
+    with pytest.raises(ExternalServiceError) as error:
+        await client.generate([{"role": "user", "content": "hello"}])
+    assert str(error.value) == "model not found: missing-model; set GEMINI_MODEL"
     await http.aclose()

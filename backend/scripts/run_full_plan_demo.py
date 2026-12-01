@@ -8,6 +8,7 @@ import json
 import sys
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -36,7 +37,9 @@ from app.orchestration.repair import (
 )
 from app.schemas.agent_io import (
     ActivityOutput,
+    AgentResult,
     ItineraryItemPlan,
+    ItineraryPlan,
     TaskSpec,
     TripRequirements,
     ValidationIssue,
@@ -45,12 +48,24 @@ from app.schemas.agent_io import (
 )
 from app.tools.fake import build_fake_tool_registry
 from app.tools.registry import build_default_tool_registry
+from app.tools.schemas import GeocodeOutput
 
 if Path("/app").is_dir():
     assert app.__file__ is not None and app.__file__.startswith("/app/app")
 
 
-async def run(destination: str, fake: bool, inject_faults: bool = False) -> None:
+@dataclass(slots=True)
+class FullPlanDemoResult:
+    """Return structured evidence from a complete demo run."""
+
+    agent_results: dict[str, AgentResult]
+    itinerary: ItineraryPlan | None
+    geocode: GeocodeOutput | None
+
+
+async def run(
+    destination: str, fake: bool, inject_faults: bool = False
+) -> FullPlanDemoResult:
     """Execute the nine agents and print budget, itinerary, validation, and metrics."""
     settings = Settings(use_fake_providers=fake)
     if fake:
@@ -76,9 +91,15 @@ async def run(destination: str, fake: bool, inject_faults: bool = False) -> None
         accessibility=["step-free where possible"],
     )
     registry = build_default_agent_registry(settings, router, tools)
-    results = {}
-    task_states = {}
+    for tool_name in tools.names():
+        tools.get(tool_name).cache_ttl_s = 0
+    results: dict[str, AgentResult] = {}
+    task_states: dict[str, dict[str, object]] = {}
+    geocode: GeocodeOutput | None = None
+    initial_issue_count = 0
     try:
+        if not fake:
+            geocode = await tools.get("geocode").run({"address": destination})
         for name in registry.names():
             started = time.perf_counter()
             result = await registry.get(name).run(
@@ -245,6 +266,7 @@ async def run(destination: str, fake: bool, inject_faults: bool = False) -> None
                 event_bus=InMemoryEventBus(),
             )
             repair_iterations = loop.iterations
+            initial_issue_count = loop.initial_issue_count
             itinerary = repaired
             budget = repaired_budget
             validation = loop.report
@@ -289,10 +311,15 @@ async def run(destination: str, fake: bool, inject_faults: bool = False) -> None
             itinerary=itinerary,
             validation=validation,
             task_states=task_states,
-            initial_issue_count=loop.initial_issue_count,
+            initial_issue_count=initial_issue_count,
         )
         print("\nEvaluation metrics")
         print(metrics.model_dump_json(indent=2))
+        return FullPlanDemoResult(
+            agent_results=results,
+            itinerary=itinerary,
+            geocode=geocode,
+        )
     finally:
         await tools.aclose()
         await router.aclose()

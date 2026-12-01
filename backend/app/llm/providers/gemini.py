@@ -11,6 +11,7 @@ import httpx
 from pydantic import BaseModel, SecretStr
 
 from app.core.config import get_settings
+from app.core.exceptions import ExternalServiceError
 from app.llm.base import LLMClient, LLMResponse, Message, TokenUsage, elapsed_ms
 
 
@@ -120,7 +121,7 @@ class GeminiClient(LLMClient):
             json=body,
             timeout=timeout or get_settings().llm_timeout_s,
         )
-        response.raise_for_status()
+        _raise_model_error(response, chosen_model, "GEMINI_MODEL")
         result = _GeminiResponse.model_validate(response.json())
         text = "".join(
             part.text or ""
@@ -158,7 +159,9 @@ class GeminiClient(LLMClient):
                 },
                 timeout=get_settings().llm_timeout_s,
             )
-            response.raise_for_status()
+            _raise_model_error(
+                response, self.embedding_model, "GEMINI_EMBEDDING_MODEL"
+            )
             result = _GeminiEmbeddingResponse.model_validate(response.json())
             vector = result.embedding.values
             _validate_vector(vector, self.dimensions)
@@ -193,7 +196,7 @@ class GeminiClient(LLMClient):
             json=body,
             timeout=timeout or get_settings().llm_timeout_s,
         ) as response:
-            response.raise_for_status()
+            _raise_model_error(response, chosen_model, "GEMINI_MODEL")
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -236,3 +239,14 @@ def _validate_vector(vector: list[float], dimensions: int) -> None:
         raise ValueError(
             f"Embedding has {len(vector)} dimensions; expected {dimensions}"
         )
+
+
+def _raise_model_error(
+    response: httpx.Response, model: str, setting_name: str
+) -> None:
+    """Raise actionable model configuration errors without exposing request URLs."""
+    if response.status_code == 404:
+        raise ExternalServiceError(
+            f"model not found: {model}; set {setting_name}"
+        )
+    response.raise_for_status()

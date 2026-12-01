@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import sys
 from datetime import date, timedelta
@@ -98,15 +99,26 @@ async def _run_smoke_tests(registry: ToolRegistry) -> int:
     return 1 if failures else 0
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Load configured providers and return a process status."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="require real providers and refuse fake-provider mode",
+    )
+    arguments = parser.parse_args(argv)
     settings = get_settings()
-    if (
-        settings.google_maps_api_key is None
-        or not settings.google_maps_api_key.get_secret_value()
-    ):
-        settings = settings.model_copy(update={"use_fake_providers": True})
-        print("Google Maps key unavailable; using fake providers.")
+    if arguments.live and settings.use_fake_providers:
+        print("Refusing live smoke tests while USE_FAKE_PROVIDERS is true.")
+        return 2
+    has_maps_key = bool(
+        settings.google_maps_api_key
+        and settings.google_maps_api_key.get_secret_value()
+    )
+    if not settings.use_fake_providers and not has_maps_key:
+        print("Google Maps API key is not configured; no live tools were run.")
+        return 2
     registry = build_default_tool_registry(settings)
     if settings.use_fake_providers:
         print("Using fake providers; results are placeholders.")

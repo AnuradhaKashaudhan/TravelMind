@@ -1,8 +1,8 @@
 # TravelMind
 
 TravelMind is an autonomous multi-agent AI travel-planning platform. This
-repository is being built in ten phases. Phases 1–8 are complete. Phase 9
-frontend implementation is in progress.
+repository is being built in ten phases. Phases 1–9 are complete. Phase 10
+covers testing, evaluation, security hardening, deployment, and documentation.
 
 ## Architecture
 
@@ -80,8 +80,9 @@ Use `make up`, `make down`, `make logs`, `make migrate`, `make test`,
   estimates and configured in `backend/app/tools/fare_estimates.json`.
 - Redis caches use provider-specific TTL settings. Transient errors are retried
   with bounded backoff; API keys are never included in log fields.
-- Set `USE_FAKE_PROVIDERS=true` to select no-network LLM and tool fakes for
-  local development. Fake travel outputs are placeholders, not live data.
+- `USE_FAKE_PROVIDERS` defaults to `false`. Set it to `true` to select
+  no-network LLM and tool fakes for local development. Fake travel outputs are
+  placeholders, not live data.
 
 ## Phase 4 orchestration
 
@@ -142,10 +143,11 @@ mypy app
 python scripts/smoke_tools.py
 ```
 
-The smoke script uses configured live providers by default. To run it against
-real services, set `GEMINI_API_KEY`, `GOOGLE_MAPS_API_KEY`, and optionally
-`WEATHER_API_KEY` in `.env`, then run `python scripts/smoke_tools.py`. For
-no-network behavior, set `USE_FAKE_PROVIDERS=true`.
+The smoke script uses configured providers by default. To require real
+services, set `USE_FAKE_PROVIDERS=false`, configure `GEMINI_API_KEY`,
+`GOOGLE_MAPS_API_KEY`, and optionally `WEATHER_API_KEY` in `.env`, then run
+`python scripts/smoke_tools.py --live`. The `--live` flag refuses fake-provider
+mode. For no-network behavior, set `USE_FAKE_PROVIDERS=true`.
 
 ## Phase 8 memory and replanning
 
@@ -165,5 +167,5 @@ booking or payment actions.
 - [x] Phase 6 — Planning workflows
 - [x] Phase 7 — API capabilities
 - [x] Phase 8 — Memory (pgvector), partial replanning, itinerary versioning
-- [ ] Phase 9 — Frontend (Next.js)
+- [x] Phase 9 — Frontend (Next.js)
 - [ ] Phase 10 — Testing, evaluation, security hardening, deployment, docs
