@@ -14,6 +14,7 @@ import structlog
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ExternalServiceError
+from app.core.metrics import metrics
 from app.llm.router import LLMRouter
 from app.llm.usage import TokenUsageTracker, track_usage
 from app.models.enums import AgentRunStatus, ApprovalActionType
@@ -76,7 +77,7 @@ class WorkflowExecutor:
         self.settings = settings or get_settings()
         self.persistence = persistence
         self.approval_gate = approval_gate
-        self._random = random_source or random.Random()
+        self._random = random_source or random.SystemRandom()
 
     async def execute(self, state: PlanningState) -> PlanningState:
         """Run the task plan to completion, skipping blocked dependents only."""
@@ -333,6 +334,16 @@ class WorkflowExecutor:
                     current["finished_at"] = datetime.now(UTC)
                     duration_ms = round((time.perf_counter() - started_clock) * 1000)
                     current["duration_ms"] = duration_ms
+                    metrics.observe(
+                        "travelmind_agent_task_duration_seconds",
+                        duration_ms / 1000,
+                        agent=task.agent_name,
+                    )
+                    metrics.increment(
+                        "travelmind_agent_tasks_total",
+                        agent=task.agent_name,
+                        status="succeeded",
+                    )
                     usage = token_usage.as_dict()
                     current["token_usage"] = usage
                     current["error"] = None
@@ -365,6 +376,10 @@ class WorkflowExecutor:
                     retryable = _is_transient(error)
                     if not retryable or attempt == attempt_limit:
                         break
+                    metrics.increment(
+                        "travelmind_agent_task_retries_total",
+                        agent=task.agent_name,
+                    )
                     current["status"] = AgentRunStatus.RETRYING
                     current["error"] = _safe_error(error)
                     await self._set_state(state, task, current, token_usage.as_dict())
@@ -382,7 +397,18 @@ class WorkflowExecutor:
                     )
             current["status"] = AgentRunStatus.FAILED
             current["finished_at"] = datetime.now(UTC)
-            current["duration_ms"] = round((time.perf_counter() - started_clock) * 1000)
+            duration_ms = round((time.perf_counter() - started_clock) * 1000)
+            current["duration_ms"] = duration_ms
+            metrics.observe(
+                "travelmind_agent_task_duration_seconds",
+                duration_ms / 1000,
+                agent=task.agent_name,
+            )
+            metrics.increment(
+                "travelmind_agent_tasks_total",
+                agent=task.agent_name,
+                status="failed",
+            )
             current["token_usage"] = token_usage.as_dict()
             current["error"] = _safe_error(
                 last_error or RuntimeError("Unknown task failure")

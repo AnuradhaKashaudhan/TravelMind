@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "tight-budget",
+  "title": "Tight-budget trip",
+  "origin": "Philadelphia",
+  "destination": "Baltimore",
+  "start_date": "2030-10-04",
+  "end_date": "2030-10-07",
+  "traveler_count": 2,
+  "traveler_type": "couple",
+  "budget": "650.00",
+  "currency": "USD",
+  "constraints": ["Strict maximum budget USD 650", "Prefer free and low-cost activities"]
+}

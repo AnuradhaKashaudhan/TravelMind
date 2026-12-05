@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ExternalServiceError
+from app.core.metrics import metrics
 from app.core.resilience import (
     AsyncRateLimiter,
     CircuitBreaker,
@@ -140,6 +141,11 @@ class LLMRouter(LLMClient):
                 return response
             except Exception as error:
                 failures.append(error)
+                if provider != self._providers()[-1]:
+                    metrics.increment(
+                        "travelmind_llm_fallbacks_total",
+                        provider=provider,
+                    )
                 logger.warning(
                     "llm_provider_failed",
                     provider=provider,
@@ -350,9 +356,6 @@ class LLMRouter(LLMClient):
 
     def _track_usage(self, response: LLMResponse) -> None:
         """Record provider usage in the current async execution context."""
-        tracker = current_usage_tracker()
-        if tracker is None:
-            return
         prompt_rate, completion_rate = self.pricing_usd_per_million.get(
             response.model,
             (
@@ -364,9 +367,25 @@ class LLMRouter(LLMClient):
             response.usage.prompt_tokens * prompt_rate
             + response.usage.completion_tokens * completion_rate
         ) / 1_000_000
-        tracker.record(
-            prompt_tokens=response.usage.prompt_tokens,
-            completion_tokens=response.usage.completion_tokens,
-            total_tokens=response.usage.total_tokens,
-            cost_usd=cost,
+        tracker = current_usage_tracker()
+        if tracker is not None:
+            tracker.record(
+                prompt_tokens=response.usage.prompt_tokens,
+                completion_tokens=response.usage.completion_tokens,
+                total_tokens=response.usage.total_tokens,
+                cost_usd=cost,
+            )
+        metrics.increment(
+            "travelmind_llm_tokens_total",
+            response.usage.total_tokens,
+            provider=response.provider,
+        )
+        metrics.increment(
+            "travelmind_llm_estimated_cost_usd_total",
+            cost,
+            provider=response.provider,
+        )
+        metrics.increment(
+            "travelmind_llm_calls_total",
+            provider=response.provider,
         )

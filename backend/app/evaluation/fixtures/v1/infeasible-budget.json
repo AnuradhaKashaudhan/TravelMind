@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "infeasible-budget",
+  "title": "Infeasible budget",
+  "origin": "Los Angeles",
+  "destination": "London",
+  "start_date": "2030-12-01",
+  "end_date": "2030-12-08",
+  "traveler_count": 4,
+  "traveler_type": "family",
+  "budget": "50.00",
+  "currency": "USD",
+  "constraints": ["Hard maximum budget USD 50", "Do not silently exceed the budget"]
+}

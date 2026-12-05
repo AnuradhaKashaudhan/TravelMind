@@ -6,23 +6,23 @@ OpenAPI document.
 
 ## Local development
 
-1. Start the backend and infrastructure from the repository root:
+Start the backend and infrastructure from the repository root:
 
-   ```powershell
-   docker compose up --build -d
-   ```
+```powershell
+docker compose up --build -d
+```
 
-2. Install and start the frontend:
+For local UI development, `npm run dev` may be used from `frontend`. Run all
+verification in the Node/Playwright container or CI, not on the Windows host:
 
-   ```powershell
-   cd frontend
-   Copy-Item .env.example .env.local
-   npm ci
-   npm run dev
-   ```
+```powershell
+docker compose --profile tools up -d frontend-toolbox
+docker compose --profile tools exec -T frontend-toolbox npm ci
+docker compose --profile tools exec -T frontend-toolbox npm run dev
+```
 
-The frontend is served at `http://localhost:3000`. Configure the backend URL
-with `NEXT_PUBLIC_API_URL`; the default is `http://localhost:8000`.
+Set `NEXT_PUBLIC_API_URL` before starting the toolbox when overriding the
+default `http://host.docker.internal:8000`.
 
 The access token is kept in application memory and is not persisted across page
 reloads. The rotating refresh token is stored in `sessionStorage`, which limits
@@ -34,20 +34,15 @@ httpOnly-cookie flow would reduce exposure to script injection.
 ## Quality and API types
 
 ```powershell
-npm run gen:api
-npm run lint
-npm run typecheck
-npm run test
-npm run build
-npm run test:e2e
+docker compose exec -T backend python scripts/export_openapi.py /workspace/frontend/openapi.json
+docker compose --profile tools exec -T frontend-toolbox npm run gen:api
+docker compose --profile tools exec -T frontend-toolbox npm run lint
+docker compose --profile tools exec -T frontend-toolbox npm run typecheck
+docker compose --profile tools exec -T frontend-toolbox npm run test
+docker compose --profile tools exec -T frontend-toolbox npm run build
+docker compose --profile tools exec -T frontend-toolbox npm run test:e2e
 ```
 
 `npm run gen:api` regenerates `src/lib/api-types.ts` from the checked-in
-`openapi.json`. The Windows E2E runner starts Docker with fake providers and
-starts/stops the frontend through Playwright:
-
-```powershell
-.\scripts\e2e.ps1
-```
-
-The Playwright journey saves its screenshots under `e2e-screenshots/`.
+`openapi.json`. Start the fake-provider backend before E2E. Playwright starts
+the frontend and saves screenshots under `e2e-screenshots/`.

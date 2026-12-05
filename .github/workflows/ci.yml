@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: travelmind
+          POSTGRES_USER: travelmind
+          POSTGRES_PASSWORD: travelmind
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U travelmind -d travelmind"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DB_URL: postgresql+asyncpg://travelmind:travelmind@localhost:5432/travelmind
+      TEST_DATABASE_URL: postgresql+asyncpg://travelmind:travelmind@localhost:5432/travelmind_test
+      REDIS_URL: redis://localhost:6379/0
+      JWT_SECRET: ci-only-secret-not-used-for-live-providers-0000000000
+      USE_FAKE_PROVIDERS: "true"
+      LLM_PROVIDER: fake
+      ENVIRONMENT: test
+      EVALUATION_OUTPUT_DIR: ${{ github.workspace }}/docs/evaluation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install backend tools
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" pip-audit bandit
+      - name: Prepare database
+        working-directory: backend
+        run: |
+          createdb -h localhost -U travelmind travelmind_test
+          alembic upgrade head
+        env:
+          PGPASSWORD: travelmind
+      - name: Ruff
+        working-directory: backend
+        run: ruff check .
+      - name: Mypy
+        working-directory: backend
+        run: mypy app
+      - name: Alembic drift check
+        working-directory: backend
+        run: alembic check
+      - name: Fake-mode evaluation and regression guard
+        working-directory: backend
+        run: python scripts/run_evaluation.py
+      - name: Pytest and coverage
+        working-directory: backend
+        run: pytest --cov=app --cov-report=term-missing --cov-fail-under=65
+      - name: Python dependency audit
+        working-directory: backend
+        run: pip-audit
+      - name: Bandit
+        working-directory: backend
+        run: bandit -q -r app
+
+  frontend:
+    runs-on: ubuntu-latest
+    env:
+      DB_URL: postgresql+asyncpg://travelmind:travelmind@postgres:5432/travelmind
+      TEST_DATABASE_URL: postgresql+asyncpg://travelmind:travelmind@postgres-test:5432/travelmind_test
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ci-only-secret-not-used-for-live-providers-0000000000
+      USE_FAKE_PROVIDERS: "true"
+      LLM_PROVIDER: fake
+      ENVIRONMENT: development
+      CORS_ORIGINS: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+      - name: Typecheck
+        working-directory: frontend
+        run: npm run typecheck
+      - name: Unit tests
+        working-directory: frontend
+        run: npm run test
+      - name: Production build
+        working-directory: frontend
+        run: npm run build
+      - name: Production dependency audit
+        working-directory: frontend
+        run: npm audit --omit=dev
+      - name: Start fake-provider backend
+        run: docker compose up --build -d
+      - name: Install Playwright browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: End-to-end tests
+        working-directory: frontend
+        run: npm run test:e2e
+      - name: Stop Compose
+        if: always()
+        run: docker compose down --remove-orphans
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks
+        uses: gitleaks/gitleaks-action@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Python dependency audit
+        working-directory: backend
+        run: |
+          python -m pip install -e . pip-audit
+          pip-audit
+      - name: Frontend dependency audit
+        working-directory: frontend
+        run: |
+          npm ci
+          npm audit --omit=dev
+      - name: Bandit
+        working-directory: backend
+        run: |
+          python -m pip install bandit
+          bandit -q -r app
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate production Compose without echoing interpolated secrets
+        run: |
+          docker compose -f docker-compose.prod.yml config > /tmp/compose-config.yml
+          echo "Production Compose configuration is valid"
+      - name: Build development and production images
+        run: |
+          docker compose build backend
+          docker compose -f docker-compose.prod.yml build backend frontend

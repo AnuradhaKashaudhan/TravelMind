@@ -38,6 +38,7 @@ def test_settings_coerce_numeric_and_boolean_environment_values(
         "LLM_OUTPUT_COST_PER_MILLION_USD": "2.5",
         "USE_FAKE_PROVIDERS": "true",
         "PLACES_CACHE_TTL_S": "120",
+        "GLOBAL_LLM_COST_CEILING_USD": "42.75",
         "GEOCODING_CACHE_TTL_S": "240",
         "WEATHER_CACHE_TTL_S": "60",
         "ROUTES_CACHE_TTL_S": "180",
@@ -62,6 +63,7 @@ def test_settings_coerce_numeric_and_boolean_environment_values(
     assert settings.llm_output_cost_per_million_usd == 2.5
     assert settings.use_fake_providers is True
     assert settings.places_cache_ttl_s == 120
+    assert str(settings.global_llm_cost_ceiling_usd) == "42.75"
     assert settings.geocoding_cache_ttl_s == 240
     assert settings.weather_cache_ttl_s == 60
     assert settings.routes_cache_ttl_s == 180

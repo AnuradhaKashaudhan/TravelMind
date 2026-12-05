@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "group",
+  "title": "Friends group trip",
+  "origin": "Austin",
+  "destination": "New Orleans",
+  "start_date": "2030-08-15",
+  "end_date": "2030-08-19",
+  "traveler_count": 6,
+  "traveler_type": "group",
+  "budget": "7200.00",
+  "currency": "USD",
+  "constraints": ["Plan for six travelers", "Include group dining"]
+}

@@ -14,6 +14,7 @@ from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from app.core.config import get_settings
+from app.core.metrics import metrics
 
 P = ParamSpec("P")
 T = TypeVar("T", bound=BaseModel)
@@ -44,14 +45,35 @@ class RedisCache:
         try:
             payload = await self.client.get(redis_key)
             if payload is None:
+                metrics.increment(
+                    "travelmind_cache_access_total",
+                    namespace=namespace,
+                    result="miss",
+                )
                 return None
             try:
-                return schema.model_validate_json(payload)
+                value = schema.model_validate_json(payload)
+                metrics.increment(
+                    "travelmind_cache_access_total",
+                    namespace=namespace,
+                    result="hit",
+                )
+                return value
             except ValidationError:
+                metrics.increment(
+                    "travelmind_cache_access_total",
+                    namespace=namespace,
+                    result="invalid",
+                )
                 logger.warning("cache_value_invalid", namespace=namespace)
                 await self.delete(namespace, key)
                 return None
         except RedisError as error:
+            metrics.increment(
+                "travelmind_cache_access_total",
+                namespace=namespace,
+                result="error",
+            )
             logger.warning(
                 "cache_read_failed",
                 namespace=namespace,

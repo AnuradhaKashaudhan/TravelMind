@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "couple",
+  "title": "Couple city break",
+  "origin": "Boston",
+  "destination": "Montreal",
+  "start_date": "2030-06-08",
+  "end_date": "2030-06-12",
+  "traveler_count": 2,
+  "traveler_type": "couple",
+  "budget": "2400.00",
+  "currency": "USD",
+  "constraints": ["Plan for two adults", "Include relaxed evenings"]
+}

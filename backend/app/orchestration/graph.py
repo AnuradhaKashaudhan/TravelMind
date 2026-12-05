@@ -302,6 +302,11 @@ def build_planning_graph(
             },
             "itinerary_plan": repaired,
             "validation_report": loop.report,
+            "repair_iterations": loop.iterations,
+            "initial_constraint_violations": loop.initial_issue_count,
+            "fixed_constraint_violations": max(
+                0, loop.initial_issue_count - len(loop.report.issues)
+            ),
         }
 
     def after_requirements(state: PlanningState) -> str:

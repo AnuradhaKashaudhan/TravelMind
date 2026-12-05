@@ -1,0 +1,29 @@
+{$DOMAIN:localhost} {
+	encode zstd gzip
+
+	@internal_metrics path /metrics
+	respond @internal_metrics 404
+
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+
+	handle /version {
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+	}
+}

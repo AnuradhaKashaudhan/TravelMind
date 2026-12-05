@@ -1,4 +1,4 @@
-.PHONY: up down logs migrate test lint format
+.PHONY: up down logs migrate test lint format eval
 
 up:
 	docker compose up --build -d
@@ -22,3 +22,6 @@ lint:
 
 format:
 	docker compose exec backend ruff format .
+
+eval:
+	docker compose exec backend python scripts/run_evaluation.py

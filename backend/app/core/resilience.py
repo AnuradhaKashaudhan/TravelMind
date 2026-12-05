@@ -11,6 +11,8 @@ from typing import TypeVar
 
 import httpx
 
+from app.core.metrics import metrics
+
 T = TypeVar("T")
 
 
@@ -44,8 +46,9 @@ async def retry_async(
         except Exception as error:
             if attempt + 1 >= attempts or not retry_if(error):
                 raise
+            metrics.increment("travelmind_provider_retries_total")
             ceiling = min(max_delay_s, base_delay_s * (2**attempt))
-            await asyncio.sleep(random.uniform(ceiling / 2, ceiling))
+            await asyncio.sleep(random.SystemRandom().uniform(ceiling / 2, ceiling))
     raise RuntimeError("unreachable retry state")
 
 

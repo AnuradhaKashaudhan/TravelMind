@@ -6,7 +6,8 @@ import asyncio
 import json
 import secrets
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
@@ -22,6 +23,7 @@ from app.api.dependencies import (
     get_run_access,
     get_trip_access,
     require_editor,
+    require_owner,
 )
 from app.core.config import get_settings
 from app.models.enums import (
@@ -331,10 +333,20 @@ async def start_plan(
     request: Request,
     access: AccessDep,
     user: CurrentUser,
+    session: SessionDep,
 ) -> RunResponse:
     """Create and background a planning run, returning its identifier immediately."""
     require_editor(access)
-    get_settings()
+    allowed_cost, cost_retry_after = await _global_cost_limit(session)
+    if not allowed_cost:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Global daily LLM cost ceiling reached; "
+                "new planning runs are paused"
+            ),
+            headers={"Retry-After": str(cost_retry_after)},
+        )
     allowed, retry_after = await _planning_limit(request, user.id)
     if not allowed:
         raise HTTPException(
@@ -370,6 +382,30 @@ async def start_plan(
     await _launch_run(request, run_id, access.trip.id, user_request)
     info = await service.get_run_status(run_id)
     return _run_response(info.model_dump())
+
+
+async def _global_cost_limit(session: AsyncSession) -> tuple[bool, int]:
+    """Pause new planning runs after the configured UTC-day cost ceiling."""
+    settings = get_settings()
+    now = datetime.now(UTC)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    usage_rows: list[object] = list(
+        await session.scalars(
+            select(AgentRun.token_usage).where(AgentRun.created_at >= day_start)
+        )
+    )
+    spent = sum(
+        (
+            Decimal(str(usage.get("estimated_cost_usd", 0)))
+            for usage in usage_rows
+            if isinstance(usage, dict)
+        ),
+        Decimal(0),
+    )
+    if spent < settings.global_llm_cost_ceiling_usd:
+        return True, 0
+    next_day = day_start + timedelta(days=1)
+    return False, max(1, int((next_day - now).total_seconds()))
 
 
 async def _planning_limit(request: Request, user_id: UUID) -> tuple[bool, int]:
@@ -850,8 +886,7 @@ async def add_collaborator(
     session: SessionDep,
 ) -> dict[str, object]:
     """Add or update a collaborator as the trip owner."""
-    if access.role != CollaboratorRole.OWNER:
-        raise HTTPException(status_code=404, detail="Resource not found")
+    require_owner(access)
     if payload.role == CollaboratorRole.OWNER:
         raise HTTPException(status_code=422, detail="Owner role cannot be assigned")
     collaborator = await session.scalar(
@@ -883,8 +918,7 @@ async def remove_collaborator(
     session: SessionDep,
 ) -> None:
     """Remove a collaborator as the trip owner."""
-    if access.role != CollaboratorRole.OWNER:
-        raise HTTPException(status_code=404, detail="Resource not found")
+    require_owner(access)
     row = await session.scalar(
         select(TripCollaborator)
         .join(User, User.id == TripCollaborator.user_id)
@@ -904,8 +938,7 @@ async def create_share_link(
     session: SessionDep,
 ) -> ShareLinkResponse:
     """Create an expiring read-only or editor link."""
-    if access.role != CollaboratorRole.OWNER:
-        raise HTTPException(status_code=404, detail="Resource not found")
+    require_owner(access)
     expires_at = payload.expires_at
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)

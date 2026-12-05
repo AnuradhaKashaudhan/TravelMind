@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "solo-budget",
+  "title": "Solo budget trip",
+  "origin": "San Francisco",
+  "destination": "Portland",
+  "start_date": "2030-05-10",
+  "end_date": "2030-05-13",
+  "traveler_count": 1,
+  "traveler_type": "solo",
+  "budget": "900.00",
+  "currency": "USD",
+  "constraints": ["Keep the total estimate within USD 900", "Prefer public transit"]
+}

@@ -9,6 +9,7 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+/backend/.coverage
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/

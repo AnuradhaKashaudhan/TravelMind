@@ -84,6 +84,10 @@ function LiveRunMonitor({
   setClarification: (value: string) => void;
 }) {
   const stream = useRunStream(tripId, runId);
+  const events = useMemo(() => [...stream.events].sort((a, b) => a.sequence - b.sequence), [stream.events]);
+  const terminalEvent = events.find((event) =>
+    ["run_completed", "run_failed", "replan_completed"].includes(event.event_type),
+  );
   const runQuery = useQuery({
     queryKey: ["run", runId],
     queryFn: async () => {
@@ -93,7 +97,16 @@ function LiveRunMonitor({
       return result.data;
     },
     enabled: Boolean(runId),
-    refetchInterval: stream.connectionState === "polling" ? 2500 : false,
+    refetchInterval: (query) => {
+      if (stream.connectionState === "polling") return 2500;
+      if (!terminalEvent) return false;
+      const status = query.state.data?.status;
+      return ["completed", "completed_with_issues", "failed", "cancelled"].includes(
+        status ?? "",
+      )
+        ? false
+        : 1000;
+    },
   });
   const run = runQuery.data;
   const refetchRun = runQuery.refetch;
@@ -101,10 +114,6 @@ function LiveRunMonitor({
   const entries = Object.entries(taskStates);
   const succeeded = entries.filter(([, value]) => stateName(value) === "succeeded").length;
   const progress = entries.length ? Math.round((succeeded / entries.length) * 100) : 0;
-  const events = useMemo(() => [...stream.events].sort((a, b) => a.sequence - b.sequence), [stream.events]);
-  const terminalEvent = events.find((event) =>
-    ["run_completed", "run_failed", "replan_completed"].includes(event.event_type),
-  );
   useEffect(() => {
     if (terminalEvent) void refetchRun();
   }, [terminalEvent, refetchRun]);

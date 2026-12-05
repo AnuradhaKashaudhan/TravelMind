@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, VerifyMismatchError
 from fastapi import HTTPException, status
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from app.core.config import Settings, get_settings
 from app.models.enums import UserRole
@@ -17,6 +20,8 @@ from app.models.user import User
 
 _password_hasher = PasswordHasher()
 _revoked_refresh_tokens: set[str] = set()
+_DEVELOPMENT_JWT_PLACEHOLDER = "development-only-change-me"
+_DEVELOPMENT_DATABASE_CREDENTIAL = "travelmind"
 
 
 def hash_password(password: str) -> str:
@@ -35,7 +40,7 @@ def verify_password(password: str, password_hash: str) -> bool:
 def _encode_token(
     subject: UUID,
     *,
-    token_type: str,
+    purpose: str,
     expires_delta: timedelta,
     settings: Settings,
     jti: str | None = None,
@@ -43,7 +48,7 @@ def _encode_token(
     now = datetime.now(UTC)
     payload: dict[str, Any] = {
         "sub": str(subject),
-        "type": token_type,
+        "type": purpose,
         "iat": now,
         "exp": now + expires_delta,
         "jti": jti or str(uuid4()),
@@ -58,7 +63,7 @@ def create_access_token(subject: UUID, settings: Settings | None = None) -> str:
     config = settings or get_settings()
     return _encode_token(
         subject,
-        token_type="access",
+        purpose="access",
         expires_delta=timedelta(minutes=config.access_token_expire_minutes),
         settings=config,
     )
@@ -74,7 +79,7 @@ def create_refresh_token(
     return (
         _encode_token(
             subject,
-            token_type="refresh",
+            purpose="refresh",
             expires_delta=timedelta(days=config.refresh_token_expire_days),
             settings=config,
             jti=jti,
@@ -113,9 +118,45 @@ def ensure_jwt_secret(settings: Settings | None = None) -> None:
     config = settings or get_settings()
     if (
         config.environment.lower() not in {"development", "test"}
-        and config.jwt_secret.get_secret_value() == "development-only-change-me"
+        and config.jwt_secret.get_secret_value() == _DEVELOPMENT_JWT_PLACEHOLDER
     ):
         raise RuntimeError("JWT_SECRET must be changed outside development")
+
+
+def validate_production_settings(settings: Settings | None = None) -> None:
+    """Reject unsafe development defaults in production configuration."""
+    config = settings or get_settings()
+    if config.environment.casefold() != "production":
+        return
+
+    secret = config.jwt_secret.get_secret_value()
+    if secret == _DEVELOPMENT_JWT_PLACEHOLDER or len(secret.encode("utf-8")) < 32:
+        raise RuntimeError("Production requires a JWT secret of at least 32 bytes")
+    if "*" in config.cors_origin_list:
+        raise RuntimeError("Production CORS origins must not include a wildcard")
+    if config.docs_enabled:
+        raise RuntimeError("Production API documentation must be disabled")
+    if config.use_fake_providers:
+        raise RuntimeError("Production must not use fake providers")
+
+    try:
+        database_url = make_url(config.db_url)
+    except ArgumentError:
+        raise RuntimeError("Production database URL is invalid") from None
+    if (
+        database_url.username == _DEVELOPMENT_DATABASE_CREDENTIAL
+        or database_url.password == _DEVELOPMENT_DATABASE_CREDENTIAL
+        or database_url.host in {"localhost", "127.0.0.1"}
+    ):
+        raise RuntimeError("Production database URL uses a development default")
+
+    redis_url = urlsplit(config.redis_url)
+    if (
+        redis_url.hostname in {"localhost", "127.0.0.1", "redis"}
+        and redis_url.port in {None, 6379}
+        and redis_url.password in {None, "", "travelmind"}
+    ):
+        raise RuntimeError("Production Redis URL uses a development default")
 
 
 def role_allows(user: User, roles: set[UserRole]) -> bool:

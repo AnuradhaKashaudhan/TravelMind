@@ -27,3 +27,21 @@ def test_logging_redacts_credentials_and_quiets_http_clients(
     assert "key=[REDACTED]" in output
     assert logging.getLogger("httpx").level == logging.WARNING
     assert logging.getLogger("httpcore").level == logging.WARNING
+
+
+def test_canary_secret_never_appears_in_emitted_logs(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Redact a unique canary from structured credential fields and URLs."""
+    configure_logging()
+    canary = "TRAVELMIND_CANARY_SECRET_DO_NOT_LOG"
+    logger = structlog.get_logger("canary-redaction-test")
+    logger.warning(
+        "provider_request",
+        url=f"https://example.test/request?key={canary}",
+        authorization=f"Bearer {canary}",
+        api_key=canary,
+    )
+
+    captured = capsys.readouterr()
+    assert canary not in captured.out + captured.err

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import secrets
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from app.api import routes_api
 from app.api.routes.ws import close_after_terminal_event, stream_run
 from app.core.config import Settings
 from app.core.security import (
@@ -87,7 +89,10 @@ def test_startup_rejects_default_jwt_secret_outside_development() -> None:
 
 def test_tampered_access_token_is_rejected() -> None:
     """JWT signatures are checked before a token is accepted."""
-    settings = Settings(_env_file=None, jwt_secret="test-secret")
+    settings = Settings(
+        _env_file=None,
+        jwt_secret=secrets.token_urlsafe(32),
+    )
     token = create_access_token(uuid4(), settings)
     with pytest.raises(HTTPException):
         decode_token(token + "tampered", expected_type="access", settings=settings)
@@ -124,6 +129,7 @@ async def test_run_completed_sends_normal_close_frame() -> None:
     class MockWebSocket:
         def __init__(self) -> None:
             self.close_code: int | None = None
+            self.headers = {"origin": "http://localhost:3000"}
 
         async def close(self, code: int) -> None:
             self.close_code = code
@@ -159,9 +165,7 @@ async def test_reconnect_last_seq_replays_only_missed_events() -> None:
             )
         )
     missed = [
-        event
-        for event in bus.events
-        if event.run_id == run_id and event.sequence > 1
+        event for event in bus.events if event.run_id == run_id and event.sequence > 1
     ]
     assert [event.sequence for event in missed] == [2, 3]
 
@@ -443,9 +447,7 @@ async def test_http_approval_authorization_is_consistent(
     )
     assert viewer_decision.status_code == 404
 
-    unauthenticated = await client.post(
-        f"/api/v1/approvals/{approval.id}/approve"
-    )
+    unauthenticated = await client.post(f"/api/v1/approvals/{approval.id}/approve")
     assert unauthenticated.status_code == 401
 
 
@@ -646,9 +648,7 @@ async def test_viewer_cannot_edit_trip(
     trip = created.json()
     viewer_email = f"{uuid4().hex}@example.com"
     _, viewer_token = await _register(client, viewer_email)
-    viewer = await db_session.scalar(
-        select(User).where(User.email == viewer_email)
-    )
+    viewer = await db_session.scalar(select(User).where(User.email == viewer_email))
     assert viewer is not None
     db_session.add(
         TripCollaborator(
@@ -664,6 +664,50 @@ async def test_viewer_cannot_edit_trip(
         json={"title": "Viewer edit"},
     )
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_global_cost_ceiling_pauses_new_planning_runs(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Block the plan API when persisted daily LLM cost reaches its ceiling."""
+    _, token = await _register(client, f"{uuid4().hex}@example.com")
+    created = await client.post(
+        "/api/v1/trips",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "title": "Cost guard trip",
+            "destination": "Portland",
+            "traveler_count": 1,
+            "total_budget": "1000.00",
+            "currency": "USD",
+        },
+    )
+    assert created.status_code == 201
+    trip_id = UUID(str(created.json()["id"]))
+    db_session.add(
+        AgentRun(
+            trip_id=trip_id,
+            agent_name="activity",
+            token_usage={"estimated_cost_usd": "0.60"},
+        )
+    )
+    await db_session.commit()
+    monkeypatch.setattr(
+        routes_api,
+        "get_settings",
+        lambda: Settings(_env_file=None, global_llm_cost_ceiling_usd="0.50"),
+    )
+    app.state.redis = None
+    response = await client.post(
+        f"/api/v1/trips/{trip_id}/plan",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"user_request": "Plan a trip"},
+    )
+    assert response.status_code == 429
+    assert int(response.headers["Retry-After"]) > 0
 
 
 @pytest.mark.asyncio
@@ -829,6 +873,7 @@ async def test_unauthorized_websocket_is_rejected() -> None:
     class MockWebSocket:
         def __init__(self) -> None:
             self.close_code: int | None = None
+            self.headers = {"origin": "http://localhost:3000"}
 
         async def close(self, code: int) -> None:
             self.close_code = code
@@ -841,6 +886,23 @@ async def test_unauthorized_websocket_is_rejected() -> None:
         access_token=None,
     )
     assert websocket.close_code == 1008
+
+
+def test_websocket_origin_requires_exact_configured_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject missing and untrusted WebSocket origins."""
+    from app.api.routes.ws import is_allowed_origin
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("CORS_ORIGINS", "https://travelmind.example")
+    get_settings.cache_clear()
+    try:
+        assert is_allowed_origin("https://travelmind.example")
+        assert not is_allowed_origin("https://attacker.example")
+        assert not is_allowed_origin(None)
+    finally:
+        get_settings.cache_clear()
 
 
 @pytest.mark.asyncio
@@ -882,8 +944,7 @@ def test_openapi_contains_exactly_one_share_link_post_route() -> None:
     matches = [
         path
         for path, operations in paths.items()
-        if "post" in operations
-        and "share-links" in path
+        if "post" in operations and "share-links" in path
     ]
     assert matches == ["/api/v1/trips/{trip_id}/share-links"]
 
@@ -926,4 +987,3 @@ async def test_second_concurrent_plan_on_trip_is_rejected(
         json={"user_request": "Plan again"},
     )
     assert response.status_code == 409
-

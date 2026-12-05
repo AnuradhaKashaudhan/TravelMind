@@ -435,8 +435,7 @@ class PlanningService(TaskPersistence):
                 task_state.get("status") == AgentRunStatus.SUCCEEDED
                 for task_state in task_states.values()
             )
-            plan = state.get("plan")
-            plan_empty = plan is None or not getattr(plan, "tasks", [])
+            plan_empty = not _has_plan_tasks(state.get("plan"))
             if plan_empty or succeeded_count == 0:
                 serializable_state["errors"] = ["Planning run executed zero tasks"]
                 await self._save_root_output(
@@ -945,6 +944,16 @@ def _task_state_from_json(value: dict[str, Any]) -> TaskExecutionState:
 def _requirements(value: object) -> TripRequirements | None:
     """Restore a requirements model from serialized graph state."""
     return TripRequirements.model_validate(value) if isinstance(value, dict) else None
+
+
+def _has_plan_tasks(value: object) -> bool:
+    """Handle both typed and checkpoint-serialized supervisor plans."""
+    tasks = (
+        value.get("tasks")
+        if isinstance(value, dict)
+        else getattr(value, "tasks", None)
+    )
+    return isinstance(tasks, list) and bool(tasks)
 
 
 def _plan(value: object) -> SupervisorPlan | None:

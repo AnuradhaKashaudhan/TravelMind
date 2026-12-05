@@ -36,10 +36,21 @@ from app.orchestration.events import EventType, InMemoryEventBus
 from app.orchestration.executor import WorkflowExecutor
 from app.orchestration.state import PlanningState
 from app.orchestration.testing import StubAgent
-from app.schemas.agent_io import AgentResult
-from app.services.planning_service import PlanningService
+from app.schemas.agent_io import AgentResult, SupervisorPlan, TaskSpec
+from app.services.planning_service import PlanningService, _has_plan_tasks
 from app.tools.fake import build_fake_tool_registry
 from app.tools.registry import ToolRegistry
+
+
+def test_plan_task_check_accepts_checkpoint_serialized_plans() -> None:
+    """A serialized non-empty plan must not be mistaken for an empty plan."""
+    task = TaskSpec(task_key="destination", agent_name="destination")
+    plan = SupervisorPlan(tasks=[task])
+
+    assert _has_plan_tasks(plan)
+    assert _has_plan_tasks(plan.model_dump(mode="json"))
+    assert not _has_plan_tasks(SupervisorPlan())
+    assert not _has_plan_tasks({"tasks": []})
 
 
 class _UsageAgent(StubAgent):
@@ -279,6 +290,79 @@ async def test_planning_service_persists_runs_and_resumes_without_rerunning(
         assert resumed.status == AgentRunStatus.SUCCEEDED
         assert agent.calls == 1
     finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_crash_recovery_marks_only_active_supervisor_runs_retryable(
+    db_session: AsyncSession,
+) -> None:
+    """Restart recovery exposes interrupted work without changing completed runs."""
+    del db_session
+    database_url = os.getenv(
+        "TEST_DATABASE_URL",
+        "postgresql+asyncpg://travelmind:travelmind@localhost:5433/travelmind_test",
+    )
+    engine = create_async_engine(database_url, pool_pre_ping=True)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with session_factory() as session:
+        async with session.begin():
+            user = User(
+                email=f"crash-recovery-{uuid4()}@example.com",
+                hashed_password="test-hash",
+                full_name="Crash recovery",
+            )
+            session.add(user)
+            await session.flush()
+            trip = Trip(
+                user_id=user.id,
+                title="Crash recovery trip",
+                destination="Rome",
+            )
+            session.add(trip)
+            await session.flush()
+            interrupted = AgentRun(
+                trip_id=trip.id,
+                agent_name="supervisor",
+                status=AgentRunStatus.RUNNING,
+                input={"user_request": "Plan a trip"},
+            )
+            completed = AgentRun(
+                trip_id=trip.id,
+                agent_name="supervisor",
+                status=AgentRunStatus.SUCCEEDED,
+                input={"user_request": "Already completed"},
+            )
+            session.add_all([interrupted, completed])
+            await session.flush()
+            interrupted_id = interrupted.id
+            completed_id = completed.id
+
+    settings = Settings(use_fake_providers=True)
+    router = LLMRouter(
+        {"fake": FakeLLMClient()},
+        primary_provider="fake",
+        settings=settings,
+    )
+    service = PlanningService(
+        session_factory,
+        router,
+        ToolRegistry(),
+        AgentRegistry(),
+        InMemorySaver(),
+        settings=settings,
+    )
+    try:
+        assert await service.mark_interrupted_runs_resumable() == 1
+        async with session_factory() as session:
+            interrupted = await session.get(AgentRun, interrupted_id)
+            completed = await session.get(AgentRun, completed_id)
+        assert interrupted is not None
+        assert interrupted.status == AgentRunStatus.RETRYING
+        assert completed is not None
+        assert completed.status == AgentRunStatus.SUCCEEDED
+    finally:
+        await router.aclose()
         await engine.dispose()
 
 

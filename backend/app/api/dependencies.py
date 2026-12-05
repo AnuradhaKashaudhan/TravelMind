@@ -135,6 +135,13 @@ def require_editor(access: TripAccess) -> TripAccess:
     return access
 
 
+def require_owner(access: TripAccess) -> TripAccess:
+    """Restrict collaborator management to the trip owner."""
+    if access.role != CollaboratorRole.OWNER:
+        raise HTTPException(status_code=404, detail="Resource not found")
+    return access
+
+
 def token_digest(token: str) -> str:
     """Hash a refresh token before storing it in Redis."""
     return hashlib.sha256(token.encode("utf-8")).hexdigest()

@@ -6,7 +6,7 @@ import asyncio
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
 from app.api.dependencies import get_trip_access
@@ -19,6 +19,11 @@ from app.orchestration.events import PersistentEventBus, WorkflowEvent
 
 router = APIRouter(prefix="/api/v1/ws", tags=["streaming"])
 logger = structlog.get_logger(__name__)
+
+
+def is_allowed_origin(origin: str | None) -> bool:
+    """Require browser WebSocket origins to match the configured allowlist."""
+    return origin is not None and origin in get_settings().cors_origin_list
 
 
 def is_terminal_event(event: WorkflowEvent) -> bool:
@@ -52,7 +57,7 @@ async def _authenticate(websocket: WebSocket, token: str | None) -> User | None:
             settings=get_settings(),
         )
         user_id = UUID(str(claims["sub"]))
-    except Exception:
+    except (HTTPException, KeyError, TypeError, ValueError):
         return None
     async with SessionFactory() as session:
         user = await session.get(User, user_id)
@@ -68,6 +73,9 @@ async def stream_run(
     last_seq: int = 0,
 ) -> None:
     """Replay persisted events and stream new typed events in order."""
+    if not is_allowed_origin(websocket.headers.get("origin")):
+        await websocket.close(code=1008)
+        return
     user = await _authenticate(websocket, access_token)
     if user is None:
         await websocket.close(code=1008)
@@ -81,7 +89,7 @@ async def stream_run(
             return
         try:
             await get_trip_access(trip_id, user, session)
-        except Exception:
+        except HTTPException:
             await websocket.close(code=1008)
             return
     await websocket.accept()
@@ -132,8 +140,11 @@ async def stream_run(
         )
         try:
             await websocket.close(code=1011)
-        except Exception:
-            pass
+        except Exception as close_error:
+            logger.debug(
+                "websocket_error_close_failed",
+                error_type=type(close_error).__name__,
+            )
     finally:
         connections[user.id] = max(connections.get(user.id, 1) - 1, 0)
         if connections[user.id] == 0:

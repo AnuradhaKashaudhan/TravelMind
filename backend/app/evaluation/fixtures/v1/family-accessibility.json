@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "family-accessibility",
+  "title": "Accessible family trip",
+  "origin": "Chicago",
+  "destination": "Washington DC",
+  "start_date": "2030-07-02",
+  "end_date": "2030-07-07",
+  "traveler_count": 4,
+  "traveler_type": "family",
+  "budget": "5200.00",
+  "currency": "USD",
+  "constraints": ["Step-free routes", "Wheelchair-accessible activities", "Family-friendly meals"]
+}

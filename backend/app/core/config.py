@@ -1,6 +1,7 @@
 """Application settings loaded from environment variables and .env."""
 
 import json
+from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated, Literal, TypeAlias
 
@@ -84,6 +85,10 @@ class Settings(BaseSettings):
     planning_rate_limit: int = Field(default=3, ge=1)
     planning_rate_window_s: int = Field(default=60, ge=1)
     planning_daily_quota: int = Field(default=20, ge=1)
+    global_llm_cost_ceiling_usd: Decimal = Field(
+        default=Decimal("100.00"),
+        gt=0,
+    )
     request_body_max_bytes: int = Field(default=1_000_000, ge=1024)
     max_websocket_connections_per_user: int = Field(default=5, ge=1)
     websocket_queue_size: int = Field(default=100, ge=1)

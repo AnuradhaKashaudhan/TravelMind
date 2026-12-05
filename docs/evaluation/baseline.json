@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "mode": "fake",
+  "description": "Reviewed against the complete eight-scenario fake-mode report generated in the backend container.",
+  "baseline": {
+    "average_budget_accuracy": 0.2634935897435897,
+    "average_cost_per_trip_usd": "0.0",
+    "average_tokens_per_trip": 1986.0,
+    "constraint_violations_caught": 1,
+    "constraint_violations_fixed": 0,
+    "estimated_itinerary_share": 1.0,
+    "fallback_count": 8,
+    "memory_retrieval_hit_rate": 0.0,
+    "p50_latency_ms": 4867,
+    "p95_latency_ms": 7624,
+    "replan_correctness": 1.0,
+    "retry_count": 0,
+    "scenario_count": 8,
+    "schedule_validity": 1.0,
+    "status_distribution": {
+      "completed_with_issues": 1,
+      "failed": 0,
+      "planned": 7
+    },
+    "verified_place_ratio": 1.0
+  },
+  "thresholds": {
+    "average_budget_accuracy_min": 0.25,
+    "constraint_violations_caught_min": 1,
+    "constraint_violations_fixed_min": 0,
+    "failed_scenarios_max": 0,
+    "verified_place_ratio_min": 0.95,
+    "estimated_itinerary_share_max": 1.0,
+    "schedule_validity_min": 1.0,
+    "replan_correctness_min": 1.0,
+    "memory_retrieval_hit_rate_min": 0.0,
+    "p50_latency_ms_max": 15000,
+    "p95_latency_ms_max": 20000,
+    "average_tokens_per_trip_max": 2500,
+    "average_cost_per_trip_usd_max": "0.0",
+    "retry_count_max": 2,
+    "fallback_count_max": 8
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "business",
+  "title": "Business trip",
+  "origin": "New York",
+  "destination": "Chicago",
+  "start_date": "2030-09-10",
+  "end_date": "2030-09-13",
+  "traveler_count": 1,
+  "traveler_type": "business",
+  "budget": "2600.00",
+  "currency": "USD",
+  "constraints": ["Keep weekdays efficient", "Include reliable transport and quiet work time"]
+}

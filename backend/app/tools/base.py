@@ -21,6 +21,7 @@ from app.core.exceptions import (
     TravelMindError,
     ValidationFailure,
 )
+from app.core.metrics import metrics
 from app.core.resilience import (
     AsyncRateLimiter,
     CircuitBreaker,
@@ -215,11 +216,28 @@ class Tool(ABC, Generic[InputT, OutputT]):
             )
             raise ToolError(f"{self.name} tool execution failed") from error
         finally:
+            duration_s = time.perf_counter() - started
+            metrics.increment(
+                "travelmind_tool_calls_total",
+                tool=self.name,
+                status=tool_status,
+            )
+            metrics.observe(
+                "travelmind_tool_call_duration_seconds",
+                duration_s,
+                tool=self.name,
+            )
+            if self.cache_ttl_s > 0:
+                metrics.increment(
+                    "travelmind_tool_cache_total",
+                    tool=self.name,
+                    result="hit" if cache_hit else "miss",
+                )
             logger.info(
                 "tool_call",
                 tool=self.name,
                 provider=self.provider,
-                duration_ms=round((time.perf_counter() - started) * 1000, 2),
+                duration_ms=round(duration_s * 1000, 2),
                 cache_hit=cache_hit,
                 status=tool_status,
             )

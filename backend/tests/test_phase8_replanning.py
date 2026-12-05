@@ -71,8 +71,17 @@ async def client(db_session: AsyncSession) -> AsyncIterator[httpx.AsyncClient]:
 
 
 def test_reduce_budget_impact_reruns_budget_itinerary_validation() -> None:
-    impact = analyze_impact(ReduceBudget(percent=Decimal("20")))
+    impact = analyze_impact(
+        ReduceBudget(percent=Decimal("20")),
+        current_itinerary={
+            "days": [
+                {"day_number": 1, "items": []},
+                {"day_number": 2, "items": []},
+            ]
+        },
+    )
     assert impact.rerun == ["budget", "itinerary", "validation"]
+    assert impact.affected_days == [1, 2]
     assert impact.reused == [
         "accommodation",
         "activity",

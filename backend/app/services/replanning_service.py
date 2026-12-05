@@ -224,6 +224,10 @@ def analyze_impact(
         for day in current_itinerary.get("days", []):
             if not isinstance(day, dict):
                 continue
+            if isinstance(change, ReduceBudget) and isinstance(
+                day.get("day_number"), int
+            ):
+                affected_days.add(day["day_number"])
             for item in day.get("items", []) or []:
                 if not isinstance(item, dict):
                     continue
@@ -384,6 +388,13 @@ class ReplanningService:
                     previous_itinerary = deepcopy(previous.itinerary)
                     affected_days: set[int] = set()
                     replacement_target: str | None = None
+                    if isinstance(change, ReduceBudget):
+                        affected_days.update(
+                            int(day["day_number"])
+                            for day in previous_itinerary.get("days", [])
+                            if isinstance(day, dict)
+                            and isinstance(day.get("day_number"), int)
+                        )
                     if isinstance(change, ReplaceActivity):
                         for day in previous_itinerary.get("days", []):
                             if not isinstance(day, dict):

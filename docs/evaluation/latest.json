@@ -1,0 +1,400 @@
+{
+  "fixture_version": 1,
+  "mode": "fake",
+  "scenarios": [
+    {
+      "budget_accuracy": 0.15346153846153845,
+      "constraint_violations_caught": 0,
+      "constraint_violations_fixed": 0,
+      "estimated_cost_usd": "0.0",
+      "estimated_itinerary_share": 1.0,
+      "fallbacks": 1,
+      "id": "business",
+      "latency_ms": 8621,
+      "memory_retrieval_hit": false,
+      "replan": {
+        "affected_days": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "correct": true,
+        "ran": true,
+        "rerun": [
+          "budget",
+          "itinerary",
+          "validation"
+        ],
+        "reused": [
+          "accommodation",
+          "activity",
+          "destination",
+          "local_intelligence",
+          "transport",
+          "weather"
+        ],
+        "status": "planned",
+        "untouched_days_identical": true
+      },
+      "replan_correct": true,
+      "retries": 0,
+      "schedule_days": 4,
+      "schedule_valid_days": 4,
+      "schedule_validity": 1.0,
+      "status": "planned",
+      "tokens": 2025,
+      "verified_place_ratio": 1.0
+    },
+    {
+      "budget_accuracy": 0.240625,
+      "constraint_violations_caught": 0,
+      "constraint_violations_fixed": 0,
+      "estimated_cost_usd": "0.0",
+      "estimated_itinerary_share": 1.0,
+      "fallbacks": 1,
+      "id": "couple",
+      "latency_ms": 9521,
+      "memory_retrieval_hit": false,
+      "replan": {
+        "affected_days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "correct": true,
+        "ran": true,
+        "rerun": [
+          "budget",
+          "itinerary",
+          "validation"
+        ],
+        "reused": [
+          "accommodation",
+          "activity",
+          "destination",
+          "local_intelligence",
+          "transport",
+          "weather"
+        ],
+        "status": "planned",
+        "untouched_days_identical": true
+      },
+      "replan_correct": true,
+      "retries": 0,
+      "schedule_days": 5,
+      "schedule_valid_days": 5,
+      "schedule_validity": 1.0,
+      "status": "planned",
+      "tokens": 1899,
+      "verified_place_ratio": 1.0
+    },
+    {
+      "budget_accuracy": 0.18576923076923077,
+      "constraint_violations_caught": 0,
+      "constraint_violations_fixed": 0,
+      "estimated_cost_usd": "0.0",
+      "estimated_itinerary_share": 1.0,
+      "fallbacks": 1,
+      "id": "family-accessibility",
+      "latency_ms": 5985,
+      "memory_retrieval_hit": false,
+      "replan": {
+        "affected_days": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "correct": true,
+        "ran": true,
+        "rerun": [
+          "budget",
+          "itinerary",
+          "validation"
+        ],
+        "reused": [
+          "accommodation",
+          "activity",
+          "destination",
+          "local_intelligence",
+          "transport",
+          "weather"
+        ],
+        "status": "planned",
+        "untouched_days_identical": true
+      },
+      "replan_correct": true,
+      "retries": 0,
+      "schedule_days": 6,
+      "schedule_valid_days": 6,
+      "schedule_validity": 1.0,
+      "status": "planned",
+      "tokens": 1921,
+      "verified_place_ratio": 1.0
+    },
+    {
+      "budget_accuracy": 0.153125,
+      "constraint_violations_caught": 0,
+      "constraint_violations_fixed": 0,
+      "estimated_cost_usd": "0.0",
+      "estimated_itinerary_share": 1.0,
+      "fallbacks": 1,
+      "id": "group",
+      "latency_ms": 5179,
+      "memory_retrieval_hit": false,
+      "replan": {
+        "affected_days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "correct": true,
+        "ran": true,
+        "rerun": [
+          "budget",
+          "itinerary",
+          "validation"
+        ],
+        "reused": [
+          "accommodation",
+          "activity",
+          "destination",
+          "local_intelligence",
+          "transport",
+          "weather"
+        ],
+        "status": "planned",
+        "untouched_days_identical": true
+      },
+      "replan_correct": true,
+      "retries": 0,
+      "schedule_days": 5,
+      "schedule_valid_days": 5,
+      "schedule_validity": 1.0,
+      "status": "planned",
+      "tokens": 1957,
+      "verified_place_ratio": 1.0
+    },
+    {
+      "budget_accuracy": 0.0,
+      "constraint_violations_caught": 1,
+      "constraint_violations_fixed": 0,
+      "estimated_cost_usd": "0.0",
+      "estimated_itinerary_share": 1.0,
+      "fallbacks": 1,
+      "id": "infeasible-budget",
+      "latency_ms": 4850,
+      "memory_retrieval_hit": false,
+      "replan": {
+        "affected_days": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8
+        ],
+        "correct": true,
+        "ran": true,
+        "rerun": [
+          "budget",
+          "itinerary",
+          "validation"
+        ],
+        "reused": [
+          "accommodation",
+          "activity",
+          "destination",
+          "local_intelligence",
+          "transport",
+          "weather"
+        ],
+        "status": "planned",
+        "untouched_days_identical": true
+      },
+      "replan_correct": true,
+      "retries": 0,
+      "schedule_days": 8,
+      "schedule_valid_days": 8,
+      "schedule_validity": 1.0,
+      "status": "completed_with_issues",
+      "tokens": 2061,
+      "verified_place_ratio": 1.0
+    },
+    {
+      "budget_accuracy": 0.15625,
+      "constraint_violations_caught": 0,
+      "constraint_violations_fixed": 0,
+      "estimated_cost_usd": "0.0",
+      "estimated_itinerary_share": 1.0,
+      "fallbacks": 1,
+      "id": "long-trip",
+      "latency_ms": 5504,
+      "memory_retrieval_hit": false,
+      "replan": {
+        "affected_days": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ],
+        "correct": true,
+        "ran": true,
+        "rerun": [
+          "budget",
+          "itinerary",
+          "validation"
+        ],
+        "reused": [
+          "accommodation",
+          "activity",
+          "destination",
+          "local_intelligence",
+          "transport",
+          "weather"
+        ],
+        "status": "planned",
+        "untouched_days_identical": true
+      },
+      "replan_correct": true,
+      "retries": 0,
+      "schedule_days": 15,
+      "schedule_valid_days": 15,
+      "schedule_validity": 1.0,
+      "status": "planned",
+      "tokens": 1993,
+      "verified_place_ratio": 1.0
+    },
+    {
+      "budget_accuracy": 0.44333333333333336,
+      "constraint_violations_caught": 0,
+      "constraint_violations_fixed": 0,
+      "estimated_cost_usd": "0.0",
+      "estimated_itinerary_share": 1.0,
+      "fallbacks": 1,
+      "id": "solo-budget",
+      "latency_ms": 4500,
+      "memory_retrieval_hit": false,
+      "replan": {
+        "affected_days": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "correct": true,
+        "ran": true,
+        "rerun": [
+          "budget",
+          "itinerary",
+          "validation"
+        ],
+        "reused": [
+          "accommodation",
+          "activity",
+          "destination",
+          "local_intelligence",
+          "transport",
+          "weather"
+        ],
+        "status": "planned",
+        "untouched_days_identical": true
+      },
+      "replan_correct": true,
+      "retries": 0,
+      "schedule_days": 4,
+      "schedule_valid_days": 4,
+      "schedule_validity": 1.0,
+      "status": "planned",
+      "tokens": 2025,
+      "verified_place_ratio": 1.0
+    },
+    {
+      "budget_accuracy": 0.7753846153846153,
+      "constraint_violations_caught": 0,
+      "constraint_violations_fixed": 0,
+      "estimated_cost_usd": "0.0",
+      "estimated_itinerary_share": 1.0,
+      "fallbacks": 1,
+      "id": "tight-budget",
+      "latency_ms": 4589,
+      "memory_retrieval_hit": false,
+      "replan": {
+        "affected_days": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "correct": true,
+        "ran": true,
+        "rerun": [
+          "budget",
+          "itinerary",
+          "validation"
+        ],
+        "reused": [
+          "accommodation",
+          "activity",
+          "destination",
+          "local_intelligence",
+          "transport",
+          "weather"
+        ],
+        "status": "planned",
+        "untouched_days_identical": true
+      },
+      "replan_correct": true,
+      "retries": 0,
+      "schedule_days": 4,
+      "schedule_valid_days": 4,
+      "schedule_validity": 1.0,
+      "status": "planned",
+      "tokens": 2007,
+      "verified_place_ratio": 1.0
+    }
+  ],
+  "schema_version": 1,
+  "summary": {
+    "average_budget_accuracy": 0.2634935897435897,
+    "average_cost_per_trip_usd": "0.0",
+    "average_tokens_per_trip": 1986.0,
+    "constraint_violations_caught": 1,
+    "constraint_violations_fixed": 0,
+    "estimated_itinerary_share": 1.0,
+    "fallback_count": 8,
+    "memory_retrieval_hit_rate": 0.0,
+    "p50_latency_ms": 5179,
+    "p95_latency_ms": 9521,
+    "replan_correctness": 1.0,
+    "retry_count": 0,
+    "scenario_count": 8,
+    "schedule_validity": 1.0,
+    "status_distribution": {
+      "completed_with_issues": 1,
+      "failed": 0,
+      "planned": 7
+    },
+    "verified_place_ratio": 1.0
+  }
+}

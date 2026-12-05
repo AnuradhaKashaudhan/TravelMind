@@ -2,11 +2,14 @@ services:
   backend:
     build:
       context: ./backend
+      target: development
     command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
     ports:
       - "8000:8000"
     volumes:
       - ./backend:/app
+      - ./docs:/workspace/docs
+      - ./frontend:/workspace/frontend
     environment:
       DB_URL: ${DB_URL:-postgresql+asyncpg://travelmind:travelmind@postgres:5432/travelmind}
       TEST_DATABASE_URL: ${TEST_DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:-travelmind}:${POSTGRES_PASSWORD:-travelmind}@postgres-test:5432/travelmind_test}
@@ -60,6 +63,7 @@ services:
       PLANNING_RATE_LIMIT: ${PLANNING_RATE_LIMIT:-3}
       PLANNING_RATE_WINDOW_S: ${PLANNING_RATE_WINDOW_S:-60}
       PLANNING_DAILY_QUOTA: ${PLANNING_DAILY_QUOTA:-20}
+      GLOBAL_LLM_COST_CEILING_USD: ${GLOBAL_LLM_COST_CEILING_USD:-100}
       REQUEST_BODY_MAX_BYTES: ${REQUEST_BODY_MAX_BYTES:-1000000}
       MAX_WEBSOCKET_CONNECTIONS_PER_USER: ${MAX_WEBSOCKET_CONNECTIONS_PER_USER:-5}
       WEBSOCKET_QUEUE_SIZE: ${WEBSOCKET_QUEUE_SIZE:-100}
@@ -72,11 +76,20 @@ services:
       DOCS_ENABLED: ${DOCS_ENABLED:-true}
       ENVIRONMENT: ${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      EVALUATION_OUTPUT_DIR: ${EVALUATION_OUTPUT_DIR:-/workspace/docs/evaluation}
+      RUFF_CACHE_DIR: /tmp/ruff-cache
+      MYPY_CACHE_DIR: /tmp/mypy-cache
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
 
   postgres:
     image: pgvector/pgvector:pg16
@@ -126,7 +139,22 @@ services:
       retries: 10
       start_period: 5s
 
+  frontend-toolbox:
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    profiles: ["tools"]
+    working_dir: /workspace/frontend
+    environment:
+      CI: "true"
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://host.docker.internal:8000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./frontend:/workspace/frontend
+      - frontend_node_modules:/workspace/frontend/node_modules
+    command: ["sleep", "infinity"]
+
 volumes:
   postgres_data:
   redis_data:
   postgres_test_data:
+  frontend_node_modules:

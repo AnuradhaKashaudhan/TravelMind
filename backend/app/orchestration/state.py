@@ -55,6 +55,9 @@ class PlanningState(TypedDict, total=False):
     budget_report: BudgetReport | None
     itinerary_plan: ItineraryPlan | None
     validation_report: ValidationReport | None
+    repair_iterations: int
+    initial_constraint_violations: int
+    fixed_constraint_violations: int
     clarification_questions: list[str]
     approval_requests: Annotated[dict[str, UUID], merge_dicts]
     errors: list[str]

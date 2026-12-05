@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "long-trip",
+  "title": "Long trip",
+  "origin": "Seattle",
+  "destination": "San Diego",
+  "start_date": "2030-11-01",
+  "end_date": "2030-11-15",
+  "traveler_count": 2,
+  "traveler_type": "couple",
+  "budget": "8400.00",
+  "currency": "USD",
+  "constraints": ["Plan across the full date range", "Include rest time"]
+}

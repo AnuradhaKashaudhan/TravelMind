@@ -9,6 +9,7 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     css: true,
+    maxWorkers: 2,
   },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },

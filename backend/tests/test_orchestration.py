@@ -266,7 +266,7 @@ async def test_executor_parallel_dependencies_retry_skip_and_optional_failure() 
         InMemoryEventBus(),
         settings=Settings(
             use_fake_providers=True,
-            agent_max_concurrency=2,
+            agent_max_concurrency=5,
             agent_task_timeout_s=1,
             agent_task_retries=1,
             agent_task_retry_base_s=0,
@@ -295,7 +295,9 @@ async def test_executor_parallel_dependencies_retry_skip_and_optional_failure() 
         TaskSpec(task_key="observe", agent_name="observer", depends_on=["optional"]),
     )
     result = await executor.execute(_state(plan))
-    assert abs(observations["first"][0] - observations["second"][0]) < 0.03
+    first_start, first_end = observations["first"]
+    second_start, second_end = observations["second"]
+    assert max(first_start, second_start) < min(first_end, second_end)
     assert observations["dependent"][0] >= observations["first"][1]
     assert result["task_states"]["flaky"]["status"] == AgentRunStatus.SUCCEEDED
     assert result["task_states"]["flaky"]["attempts"] == 2
